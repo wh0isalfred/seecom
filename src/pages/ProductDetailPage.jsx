@@ -77,20 +77,18 @@ export default function ProductDetailPage({ productId, setCart, onNavigate }) {
   };
 
   const sizeIsOOS = size => {
-    if (madeToOrder) return false;
     if (!inventory.length) return false;
     if (!colors.length) return stockFor(size, null) === 0;
     return colors.every(c => stockFor(size, c) === 0);
   };
 
   const selectedStock = (() => {
-    if (madeToOrder) return 999;
     if (!selectedSize) return null;
     if (colors.length > 0 && !selectedColor) return null;
     return stockFor(selectedSize, selectedColor);
   })();
 
-  const isSoldOut  = !madeToOrder && selectedStock !== null && selectedStock === 0;
+  const isSoldOut  = selectedStock !== null && selectedStock === 0;
 
   const toggle = section => setExpanded(p => p === section ? null : section);
 
@@ -228,7 +226,7 @@ export default function ProductDetailPage({ productId, setCart, onNavigate }) {
               <Accordion label="COLOR" isOpen={expanded === 'color'} onToggle={() => toggle('color')} badge={selectedColor}>
                 <div style={{ padding: '14px 0 6px', display: 'flex', flexWrap: 'wrap', gap: 7 }}>
                   {colors.map(color => {
-                    const oos = madeToOrder ? false : (selectedSize ? stockFor(selectedSize, color) === 0 : inventory.length > 0 && inventory.filter(i => i.color === color).every(i => i.stock_quantity === 0));
+                    const oos = selectedSize ? stockFor(selectedSize, color) === 0 : inventory.length > 0 && inventory.filter(i => i.color === color).every(i => i.stock_quantity === 0);
                     return <ColorBtn key={color} label={color} selected={selectedColor === color} oos={oos} onClick={() => { if (!oos) setSelectedColor(color); }} />;
                   })}
                 </div>

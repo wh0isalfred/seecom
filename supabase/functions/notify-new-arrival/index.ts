@@ -101,7 +101,7 @@ function buildEmailHtml(product, unsubscribeUrl) {
                     <a href="https://www.tiktok.com/@jehsee.com" style="color:#666666;text-decoration:none;font-size:11px;letter-spacing:1px;text-transform:uppercase;margin:0 8px;">TikTok</a>
                   </div>
                   <div style="font-size:11px;font-weight:700;letter-spacing:1px;color:#000000;text-transform:uppercase;margin-bottom:14px;">
-                    SEE.COM · Abuja, Nigeria
+                    SEE.COM · Global
                   </div>
                   <div style="font-size:10px;color:#999999;letter-spacing:0.3px;margin-bottom:10px;">
                     No longer want to receive these emails? <a href="${unsubscribeUrl}" style="color:#666666;text-decoration:underline;">Unsubscribe</a>

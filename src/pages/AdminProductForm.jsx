@@ -136,18 +136,19 @@ export default function AdminProductForm({ onProductCreated }) {
     setError(null);
     setSuccess(false);
 
-    // Validate inventory — skipped for made-to-order items, which don't track stock
-    if (!formData.is_made_to_order) {
-      if (inventory.length === 0) {
-        setError('Please generate inventory and set stock quantities before creating product');
-        return;
-      }
+    // Validate inventory — required for every product now, including made-to-order
+    // (chains can be genuinely out of stock between batches, but the admin still
+    // needs to define which size/color combos exist)
+    if (inventory.length === 0) {
+      setError('Please generate inventory and set stock quantities before creating product');
+      return;
+    }
 
-      // Check if at least one size/color combo has stock
-      if (!inventory.some(item => item.stock_quantity > 0)) {
-        setError('At least one size/color combination must have stock > 0');
-        return;
-      }
+    // Made-to-order items are allowed to start at zero stock (nothing made yet) —
+    // only regular stocked products need at least one combo with stock > 0.
+    if (!formData.is_made_to_order && !inventory.some(item => item.stock_quantity > 0)) {
+      setError('At least one size/color combination must have stock > 0');
+      return;
     }
 
     setLoading(true);
@@ -498,55 +499,51 @@ export default function AdminProductForm({ onProductCreated }) {
           />
         </div>
 
-        {/* Inventory */}
+        {/* Inventory — required for every product, including made-to-order.
+            Made-to-order items just don't require nonzero stock (see validation
+            above) — chains can legitimately sit at 0 between batches and still
+            correctly show as sold out until restocked. */}
         <div>
           <label style={{ display: 'block', marginBottom: '12px', fontWeight: '600' }}>
-            INVENTORY {!formData.is_made_to_order && <span style={{ color: '#be1826' }}>*</span>}
+            INVENTORY <span style={{ color: '#be1826' }}>*</span>
           </label>
+          {formData.is_made_to_order && (
+            <p style={{ margin: '0 0 12px', fontSize: '11px', color: '#999' }}>
+              Made to order — fine to leave at 0 until a batch is ready. It'll show as sold out until you update the stock here.
+            </p>
+          )}
 
-          {formData.is_made_to_order ? (
+          <button
+            type="button"
+            onClick={handleInventoryAdd}
+            disabled={formData.colors.length === 0}
+            style={{
+              padding: '10px 16px',
+              background: formData.colors.length === 0 ? '#ccc' : '#000',
+              color: '#fff',
+              border: 'none',
+              borderRadius: '4px',
+              cursor: formData.colors.length === 0 ? 'not-allowed' : 'pointer',
+              marginBottom: '12px',
+            }}
+          >
+            {formData.colors.length === 0 ? 'Add Colors First' : 'Generate Inventory (All Size/Color Combos)'}
+          </button>
+
+          {inventory.length === 0 && (
             <div style={{
               padding: '12px',
-              background: '#f0f0f0',
-              color: '#555',
+              background: '#fee',
+              color: '#c33',
               borderRadius: '4px',
               fontSize: '12px',
+              marginBottom: '12px',
             }}>
-              Made to order — stock tracking skipped. Customers can still pick from the sizes/colors above; availability is never gated by stock.
+              ⚠️ You must generate inventory before creating product
             </div>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={handleInventoryAdd}
-                disabled={formData.colors.length === 0}
-                style={{
-                  padding: '10px 16px',
-                  background: formData.colors.length === 0 ? '#ccc' : '#000',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: '4px',
-                  cursor: formData.colors.length === 0 ? 'not-allowed' : 'pointer',
-                  marginBottom: '12px',
-                }}
-              >
-                {formData.colors.length === 0 ? 'Add Colors First' : 'Generate Inventory (All Size/Color Combos)'}
-              </button>
+          )}
 
-              {inventory.length === 0 && (
-                <div style={{
-                  padding: '12px',
-                  background: '#fee',
-                  color: '#c33',
-                  borderRadius: '4px',
-                  fontSize: '12px',
-                  marginBottom: '12px',
-                }}>
-                  ⚠️ You must generate inventory and set stock before creating product
-                </div>
-              )}
-
-              {inventory.length > 0 && (
+          {inventory.length > 0 && (
             <div style={{ maxHeight: '300px', overflowY: 'auto', overflowX: 'auto', border: '1px solid #ccc', borderRadius: '4px', padding: '12px' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: isMobile ? '280px' : 'auto' }}>
                 <thead>
@@ -575,8 +572,6 @@ export default function AdminProductForm({ onProductCreated }) {
                 </tbody>
               </table>
             </div>
-          )}
-            </>
           )}
         </div>
 
