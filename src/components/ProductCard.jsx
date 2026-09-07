@@ -84,7 +84,23 @@ export default function ProductCard({ product, showPrice, onProductClick }) {
           backgroundRepeat: 'no-repeat',
           transition: 'transform 0.5s cubic-bezier(0.16,1,0.3,1)',
           transform: hovering ? 'scale(1.03)' : 'scale(1)',
+          filter: product.is_out_of_stock ? 'blur(2.5px) brightness(0.94)' : 'none',
         }} />
+
+        {/* Sold out badge — bottom-left, above the dimmed image */}
+        {product.is_out_of_stock && (
+          <div style={{
+            position: 'absolute', bottom: 8, left: 8, zIndex: 4,
+            backgroundColor: '#000', color: '#fff',
+            fontFamily: "'Space Grotesk', sans-serif",
+            fontWeight: 700, fontSize: 9, letterSpacing: '0.12em',
+            padding: '5px 11px', borderRadius: 20,
+            textTransform: 'uppercase',
+            pointerEvents: 'none',
+          }}>
+            Sold Out
+          </div>
+        )}
 
         {/* Discount badge */}
         {discounted && discountLabel && (

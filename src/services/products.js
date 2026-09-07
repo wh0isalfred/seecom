@@ -7,6 +7,13 @@ import { withRetry } from '../utils/fetchWithRetry';
  * connection, etc.) before giving up — see withRetry. Throws if every
  * attempt fails, so the caller can show a real error/retry state instead
  * of silently rendering "no products."
+ *
+ * Each product comes back with an extra `is_out_of_stock` boolean, computed
+ * from product_inventory in the same call — every listing page (Home, Shop,
+ * Chains, Tshirts) uses this function, so grids can show a sold-out state
+ * without each page fetching/computing it separately. A product with no
+ * inventory rows at all is treated as in-stock (not sold out) — same
+ * convention already used on the product detail page.
  */
 export const fetchProducts = async (category = null, gender = null, limit = null, isNewArrival = null) => {
   return withRetry(async () => {
@@ -30,7 +37,26 @@ export const fetchProducts = async (category = null, gender = null, limit = null
 
     const { data, error } = await query;
     if (error) throw error;
-    return data || [];
+    const products = data || [];
+    if (!products.length) return products;
+
+    const { data: invRows, error: invError } = await supabase
+      .from('product_inventory')
+      .select('product_id, stock_quantity')
+      .in('product_id', products.map(p => p.id));
+    if (invError) throw invError;
+
+    const stockByProduct = {};
+    (invRows || []).forEach(row => {
+      if (!stockByProduct[row.product_id]) stockByProduct[row.product_id] = [];
+      stockByProduct[row.product_id].push(row.stock_quantity);
+    });
+
+    return products.map(p => {
+      const rows = stockByProduct[p.id];
+      const is_out_of_stock = !!rows && rows.length > 0 && rows.every(qty => qty === 0);
+      return { ...p, is_out_of_stock };
+    });
   });
 };
 
