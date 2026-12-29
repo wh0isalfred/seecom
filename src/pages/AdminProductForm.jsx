@@ -300,7 +300,7 @@ export default function AdminProductForm({ onProductCreated }) {
             style={{ width: '18px', height: '18px', cursor: 'pointer' }}
           />
           <label htmlFor="is_new_arrival" style={{ fontWeight: '600', cursor: 'pointer' }}>
-            Mark as New Arrival (max 6 products, sends no email)
+            Mark as New Arrival (max 6 products, emails your subscribers)
           </label>
         </div>
 
