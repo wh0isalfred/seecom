@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import Footer from '../components/Footer';
 import logoBadge from '../assets/badge.webp';
 import { supabase } from '../services/supabase';
+import { checkOpenCheckout } from '../services/checkoutService';
 import { useCurrency } from '../contexts/CurrencyContext';
 
 const SHIPPING_THRESHOLD = 100000;
@@ -47,6 +48,12 @@ export default function CartPage({ cart = [], setCart, onNavigate }) {
   // Load pending orders — from Supabase if logged in, localStorage if guest
   useEffect(() => {
     const loadOrders = async () => {
+      // Paid, then closed the page? This brings the order back and empties the bag.
+      const open = await checkOpenCheckout().catch(() => ({}));
+      if (open.status === 'paid') {
+        setCart([]);
+        setPendingOrders(JSON.parse(localStorage.getItem('pendingOrders') || '[]'));
+      }
       const { data: { session } } = await supabase.auth.getSession();
 
       if (session?.user) {
@@ -97,12 +104,14 @@ export default function CartPage({ cart = [], setCart, onNavigate }) {
       }
     };
     loadOrders().catch(console.error);
+    // Only when the page opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const updateQty = (id, delta) => setCart(prev => prev.map(i => i.id === id ? { ...i, quantity: i.quantity + delta } : i).filter(i => i.quantity > 0));
+  const updateQty = (id, delta) => setCart(prev => prev.map(i => i.id === id ? { ...i, quantity: Math.min(5, i.quantity + delta) } : i).filter(i => i.quantity > 0));
   const removeItem = id => setCart(prev => prev.filter(i => i.id !== id));
 
-  const subtotal  = cart.reduce((s, i) => s + i.price * i.quantity, 0);
+  const subtotal  = cart.reduce((s, i) => s + Math.round(i.price) * i.quantity, 0);
   const shipping  = subtotal === 0 ? 0 : subtotal >= SHIPPING_THRESHOLD ? 0 : FLAT_SHIPPING;
   const total     = subtotal + shipping;
   const itemCount = cart.reduce((s, i) => s + i.quantity, 0);

@@ -60,12 +60,39 @@ export const fetchAllInventory = async () => {
   return data || [];
 };
 
-export const updateStockQuantity = async (inventoryId, quantity) => {
-  const { error } = await supabase
-    .from('product_inventory')
-    .update({ stock_quantity: parseInt(quantity) || 0 })
-    .eq('id', inventoryId);
+/**
+ * Saves only if nothing sold since the page was opened. Otherwise nothing is
+ * saved and `current` holds the up-to-date numbers.
+ * changes: [{ id, from, to }]
+ */
+export const saveStock = async (changes) => {
+  const { data, error } = await supabase.rpc('admin_set_stock', { p_changes: changes });
   if (error) throw error;
+  return data;
+};
+
+export const fetchPayments = async () => {
+  const { data, error } = await supabase.rpc('admin_payments');
+  if (error) throw error;
+  return data;
+};
+
+export const resolvePayment = async (id) => {
+  const { error } = await supabase.rpc('admin_resolve_payment', { p_id: id });
+  if (error) throw error;
+};
+
+export const resolveOrder = async (orderId, takeStock) => {
+  const { data, error } = await supabase.rpc('admin_resolve_order', { p_order_id: orderId, p_take_stock: takeStock });
+  if (error) throw error;
+  return data;
+};
+
+/** Asks Paystack about a payment and saves the order if it was paid. */
+export const recheckPayment = async (reference) => {
+  const { data, error } = await supabase.functions.invoke('confirm-payment', { body: { reference } });
+  if (error) throw error;
+  return data.status;
 };
 
 export const fetchAllProducts = async () => {

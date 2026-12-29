@@ -1,9 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
-import { useCurrency, CURRENCY_SYMBOLS } from '../contexts/CurrencyContext';
+import { useCurrency, CURRENCY_SYMBOLS, CURRENCIES } from '../contexts/CurrencyContext';
 import { useHasHover } from '../utils/useHasHover';
 
 const SHIRT_PATH = "M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z";
-const CURRENCIES = ['NGN', 'USD', 'GBP'];
 
 /**
  * The shirt/currency price toggle shown on every product-listing page.
@@ -63,7 +62,7 @@ export default function ViewToggle({ showPrice, setShowPrice, size = 'md', dark 
         </button>
 
         {/* Glassy currency bubble cluster */}
-        <div style={{
+        {CURRENCIES.length > 1 && <div style={{
           position: 'absolute', bottom: '120%', left: '50%', transform: `translateX(-50%) translateY(${bubbleOpen ? '0' : '6px'}) scale(${bubbleOpen ? 1 : 0.85})`,
           display: 'flex', gap: 6, padding: 6,
           background: 'rgba(255,255,255,0.35)',
@@ -98,7 +97,7 @@ export default function ViewToggle({ showPrice, setShowPrice, size = 'md', dark 
               {CURRENCY_SYMBOLS[code]}
             </button>
           ))}
-        </div>
+        </div>}
       </div>
     </div>
   );

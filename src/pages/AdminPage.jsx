@@ -4,7 +4,7 @@ import { useDiscount } from '../contexts/DiscountContext';
 import { updateProductDetails } from '../services/adminService';
 import {
   fetchAllOrders, updateOrderStatus, updatePaymentStatus, saveTrackingInfo,
-  fetchAllInventory, updateStockQuantity,
+  fetchAllInventory, saveStock, fetchPayments, resolvePayment, resolveOrder, recheckPayment,
   fetchAllProducts, toggleNewArrival, toggleMadeToOrder, deleteProductById,
 } from '../services/adminService';
 
@@ -37,6 +37,12 @@ const PAYMENT_STATUS = {
   failed:  { label: 'Failed', bg: '#fee2e2', color: '#991b1b' },
 };
 
+const ATTENTION = {
+  stock:    'Paid, but an item sold out before the payment arrived. No stock was taken. Contact the customer: refund them in Paystack, or take the stock if you have the piece.',
+  refunded: 'This payment was refunded in Paystack. Don\'t ship without checking.',
+  disputed: 'The customer\'s bank has disputed this payment. Reply in your Paystack dashboard before shipping.',
+};
+
 const fmt     = n => `₦${(n || 0).toLocaleString()}`;
 const fmtDate = d => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -51,7 +57,7 @@ export default function AdminPage({ onNavigate }) {
     return () => window.removeEventListener('resize', h);
   }, []);
 
-  const TABS = ['dashboard', 'orders', 'inventory', 'products'];
+  const TABS = ['dashboard', 'orders', 'payments', 'inventory', 'products'];
 
   return (
     <div style={{ minHeight: '100dvh', backgroundColor: '#fafafa', fontFamily: "'Archivo', sans-serif" }}>
@@ -88,6 +94,7 @@ export default function AdminPage({ onNavigate }) {
       <div style={{ padding: isMobile ? '20px 16px' : '32px 40px', maxWidth: 1400, margin: '0 auto' }}>
         {tab === 'dashboard' && <DashboardTab setTab={setTab} isMobile={isMobile} />}
         {tab === 'orders'    && <OrdersTab isMobile={isMobile} />}
+        {tab === 'payments'  && <PaymentsTab />}
         {tab === 'inventory' && <InventoryTab isMobile={isMobile} />}
         {tab === 'products'  && <ProductsTab isMobile={isMobile} />}
       </div>
@@ -231,6 +238,16 @@ function OrdersTab({ isMobile = false }) {
     setSaving(s => ({ ...s, [orderId]: false }));
   };
 
+  const handleAttention = async (orderId, takeStock) => {
+    setSaving(s => ({ ...s, [orderId]: true }));
+    try {
+      const result = await resolveOrder(orderId, takeStock);
+      if (result === 'done') await load();
+      else alert(result === 'not enough stock' ? 'There isn\'t enough stock for this order. Add it in Inventory first.' : result);
+    } catch (e) { console.error(e); alert('That didn\'t save. Please try again.'); }
+    setSaving(s => ({ ...s, [orderId]: false }));
+  };
+
   const handleTracking = async (orderId) => {
     const t = tracking[orderId] || {};
     if (!t.number) return;
@@ -324,6 +341,7 @@ function OrdersTab({ isMobile = false }) {
                         </span>
                         <Badge label={sc.label} bg={sc.bg} color={sc.color} />
                         <Badge label={pc.label} bg={pc.bg} color={pc.color} />
+                        {order.attention_reason && <Badge label="Needs attention" bg="#be1826" color="#fff" />}
                         {risk && (
                           <span style={{ fontFamily: "'Space Grotesk', sans-serif", fontWeight: 700, fontSize: 8, letterSpacing: '0.1em', color: risk === 'high' ? '#be1826' : '#f59e0b', textTransform: 'uppercase' }}>
                             {daysShipped}d ⚠
@@ -343,6 +361,19 @@ function OrdersTab({ isMobile = false }) {
                 {/* Expanded — smooth slide */}
                 <div style={{ overflow: 'hidden', maxHeight: isExpanded ? '1400px' : '0', transition: 'max-height 0.35s ease' }}>
                   <div style={{ borderTop: '1px solid #f5f5f5', padding: 16, display: 'flex', flexDirection: 'column', gap: 16 }}>
+
+                    {order.attention_reason && (
+                      <InfoBox color="#991b1b" bg="#fef2f2" border="#fecaca">
+                        <strong>Needs attention</strong><br/>
+                        {ATTENTION[order.attention_reason]}
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
+                          {order.attention_reason === 'stock' && (
+                            <button style={btnSt} disabled={saving[order.id]} onClick={() => handleAttention(order.id, true)}>Take stock and confirm</button>
+                          )}
+                          <button style={{ ...btnSt, background: '#fff', color: '#000', border: '1px solid #e8e8e8' }} disabled={saving[order.id]} onClick={() => handleAttention(order.id, false)}>Mark as sorted</button>
+                        </div>
+                      </InfoBox>
+                    )}
 
                     {/* Items */}
                     <div>
@@ -516,6 +547,7 @@ function InventoryTab({ isMobile = false }) {
   const [saving, setSaving]       = useState({});
   const [saved, setSaved]         = useState({});
   const [search, setSearch]       = useState('');
+  const [notice, setNotice]       = useState('');
 
   useEffect(() => {
     fetchAllInventory().then(data => {
@@ -542,11 +574,24 @@ function InventoryTab({ isMobile = false }) {
     const items = grouped[productId]?.items || [];
     setSaving(s => ({ ...s, [productId]: true }));
     try {
-      await Promise.all(items.map(item => updateStockQuantity(item.id, edits[item.id] ?? item.stock_quantity)));
+      // Only what was edited, along with the number it was edited from.
+      const changes = items
+        .map(item => ({ id: item.id, from: item.stock_quantity, to: edits[item.id] ?? item.stock_quantity }))
+        .filter(c => c.from !== c.to);
+      const result = changes.length ? await saveStock(changes) : { saved: true };
+      if (!result.saved) {
+        const now = Object.fromEntries(result.current.map(c => [c.id, c.stock_quantity]));
+        setInventory(prev => prev.map(i => i.id in now ? { ...i, stock_quantity: now[i.id] } : i));
+        setEdits(prev => ({ ...prev, ...now }));
+        setNotice('Something sold while this page was open, so nothing was saved. The current numbers are shown now. Please check them and save again.');
+        setSaving(s => ({ ...s, [productId]: false }));
+        return;
+      }
+      setNotice('');
       setInventory(prev => prev.map(item => item.products?.id === productId ? { ...item, stock_quantity: edits[item.id] ?? item.stock_quantity } : item));
       setSaved(s => ({ ...s, [productId]: true }));
       setTimeout(() => setSaved(s => ({ ...s, [productId]: false })), 2000);
-    } catch (e) { console.error(e); }
+    } catch (e) { console.error(e); setNotice('That didn\'t save. Please try again.'); }
     setSaving(s => ({ ...s, [productId]: false }));
   };
 
@@ -573,6 +618,7 @@ function InventoryTab({ isMobile = false }) {
       </div>
 
       {/* Search */}
+      {notice && <InfoBox color="#991b1b" bg="#fef2f2" border="#fecaca">{notice}</InfoBox>}
       <input placeholder="Search product..." value={search} onChange={e => setSearch(e.target.value)}
         style={{ ...inputSt, maxWidth: 280 }} />
 
@@ -644,6 +690,77 @@ function InventoryTab({ isMobile = false }) {
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+// ── PAYMENTS ──────────────────────────────────────────────────────────────────
+const PAYMENT_PROBLEM = {
+  'not finished': 'Paid, but the order hasn\'t been saved yet. Tap Check with Paystack.',
+  mismatched: 'The amount or currency doesn\'t match the checkout, so no order was made.',
+  unmatched:  'This payment doesn\'t belong to any checkout.',
+  duplicate:  'This customer paid twice for the same order. Refund this one.',
+  refunded:   'Refunded in Paystack.',
+  disputed:   'The customer\'s bank has disputed this payment. Reply in your Paystack dashboard.',
+};
+const RECHECK = {
+  paid: 'Paid. The order is saved.', not_paid: 'Paystack says this was not paid.', pending: 'Paystack is still waiting for this payment.',
+};
+
+function PaymentsTab() {
+  const [data, setData]     = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy]     = useState('');
+  const [notice, setNotice] = useState('');
+
+  const load = useCallback(() => fetchPayments().then(setData).catch(e => { console.error(e); setFailed(true); }), []);
+  useEffect(() => { load(); }, [load]);
+
+  const run = async (key, action) => {
+    setBusy(key);
+    try { setNotice(await action() || ''); await load(); }
+    catch (e) { console.error(e); setNotice('That didn\'t work. Please try again.'); }
+    setBusy('');
+  };
+  const recheck = (reference) => run(reference, async () => {
+    const status = await recheckPayment(reference);
+    return RECHECK[status] || PAYMENT_PROBLEM[status] || status;
+  });
+
+  if (failed) return <Empty message="Could not load payments" />;
+  if (!data)  return <Spinner />;
+
+  const Row = ({ item, text, children }) => (
+    <div style={{ padding: '14px 16px', borderBottom: '1px solid #f5f5f5', fontSize: 12, lineHeight: 1.6 }}>
+      <strong>{fmt(item.amount ?? item.total)}</strong>{item.currency && item.currency !== 'NGN' ? ` (${item.currency})` : ''} · {fmtDate(item.date)}{item.name ? ` · ${item.name}` : ''}{item.phone ? ` · ${item.phone}` : ''}
+      <div style={{ color: '#666' }}>{text}</div>
+      <div style={{ color: '#bbb', fontSize: 10, wordBreak: 'break-all' }}>{item.reference}{item.order_number ? ` · Order ${item.order_number}` : ''}</div>
+      <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>{children}</div>
+    </div>
+  );
+  const checkButton = (item) => (
+    <button style={btnSt} disabled={!!busy} onClick={() => recheck(item.reference)}>{busy === item.reference ? '...' : 'Check with Paystack'}</button>
+  );
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {notice && <InfoBox color="#1e40af" bg="#f8faff" border="#e0e7ff">{notice}</InfoBox>}
+      {data.stuck_messages > 0 && (
+        <InfoBox color="#92400e" bg="#fffbeb" border="#fde68a">{data.stuck_messages} Paystack message(s) not finished yet. Paystack keeps retrying for 3 days.</InfoBox>
+      )}
+      <Card title={`Needs attention (${data.problems.length})`}>
+        {data.problems.length === 0 ? <Empty message="Nothing to sort out" /> : data.problems.map(p => (
+          <Row key={p.id} item={p} text={`${PAYMENT_PROBLEM[p.state]}${p.state === 'mismatched' ? ` Expected ${fmt(p.expected)}.` : ''}`}>
+            {p.state === 'not finished' ? checkButton(p)
+              : <button style={btnSt} disabled={!!busy} onClick={() => run(p.id, () => resolvePayment(p.id))}>Mark as sorted</button>}
+          </Row>
+        ))}
+      </Card>
+      <Card title="Unfinished checkouts (latest 50)">
+        {data.unfinished.length === 0 ? <Empty message="None" /> : data.unfinished.map(c => (
+          <Row key={c.reference} item={c} text={c.holding ? 'In progress. Stock is held.' : 'Not paid. Stock is no longer held.'}>{checkButton(c)}</Row>
+        ))}
+      </Card>
     </div>
   );
 }

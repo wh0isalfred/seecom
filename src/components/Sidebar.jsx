@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useCurrency } from '../contexts/CurrencyContext';
+import { useCurrency, CURRENCIES } from '../contexts/CurrencyContext';
 
 // ADMIN item is injected dynamically only when isAdmin === true
 const BASE_MENU_ITEMS = [
@@ -241,8 +241,8 @@ export default function Sidebar({
           <div style={{ height: 1, backgroundColor: 'rgba(255,255,255,0.07)', marginBottom: 20 }} />
 
           {/* Currency switcher */}
-          <div style={{ display: 'flex', gap: 6, marginBottom: 20 }}>
-            {['NGN', 'USD', 'GBP'].map(code => (
+          {CURRENCIES.length > 1 && <div style={{ display: 'flex', gap: 6, marginBottom: 20 }}>
+            {CURRENCIES.map(code => (
               <button
                 key={code}
                 onClick={() => setCurrency(code)}
@@ -258,7 +258,7 @@ export default function Sidebar({
                 {code}
               </button>
             ))}
-          </div>
+          </div>}
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 20px', marginBottom: 20 }}>
             {[

@@ -101,7 +101,7 @@ export default function ProductDetailPage({ productId, setCart, onNavigate }) {
     const id = `${product.id}__${selectedSize}__${selectedColor ?? 'default'}`;
     setCart(prev => {
       const exists = prev.find(i => i.id === id);
-      if (exists) return prev.map(i => i.id === id ? { ...i, quantity: i.quantity + 1 } : i);
+      if (exists) return prev.map(i => i.id === id ? { ...i, quantity: Math.min(5, i.quantity + 1) } : i);
       return [...prev, { id, productId: product.id, name: product.name, price: effectivePrice, image: images[0], size: selectedSize, color: selectedColor, quantity: 1, madeToOrder }];
     });
     setBagState('added');

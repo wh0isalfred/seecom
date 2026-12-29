@@ -2,6 +2,9 @@ import { createContext, useContext, useEffect, useState, useCallback } from 'rea
 import { supabase } from '../services/supabase';
 
 const SYMBOLS = { NGN: '₦', USD: '$', GBP: '£' };
+// Naira only for now: the saved exchange rates aren't kept up to date.
+// Add 'USD' and 'GBP' back here once they are.
+export const CURRENCIES = ['NGN'];
 const STORAGE_KEY = 'see_currency';
 
 // Only used on a visitor's very first load, before they've ever picked a
@@ -21,7 +24,7 @@ export function CurrencyProvider({ children }) {
   const [currency, setCurrencyState] = useState(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      return saved && SYMBOLS[saved] ? saved : 'NGN';
+      return CURRENCIES.includes(saved) ? saved : 'NGN';
     } catch {
       return 'NGN';
     }
@@ -46,6 +49,7 @@ export function CurrencyProvider({ children }) {
   // never runs if the visitor already has a saved preference (a manual pick
   // always wins over a guess, including a later visit after this ran once).
   useEffect(() => {
+    if (CURRENCIES.length < 2) return;
     let saved;
     try { saved = localStorage.getItem(STORAGE_KEY); } catch { /* ignore */ }
     if (saved) return;
@@ -54,7 +58,7 @@ export function CurrencyProvider({ children }) {
       .then(res => res.json())
       .then(data => {
         const detected = data?.success !== false ? COUNTRY_TO_CURRENCY[data?.country_code] : null;
-        if (detected) {
+        if (CURRENCIES.includes(detected)) {
           setCurrencyState(detected);
           try { localStorage.setItem(STORAGE_KEY, detected); } catch { /* ignore */ }
         }
