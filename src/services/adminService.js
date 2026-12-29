@@ -106,10 +106,6 @@ export const toggleNewArrival = async (productId, value) => {
   const { error } = await supabase
     .from('products').update({ is_new_arrival: value }).eq('id', productId);
   if (error) throw error;
-
-  // Fire the "new drop" email to subscribers — only when turning ON, never on turn-off.
-  // Fire-and-forget: a failed email send should never block the admin toggle.
-  if (value) notifyNewArrival(productId);
 };
 
 export const toggleMadeToOrder = async (productId, value) => {
@@ -118,19 +114,22 @@ export const toggleMadeToOrder = async (productId, value) => {
   if (error) throw error;
 };
 
-/**
- * Invoke the notify-new-arrival Supabase Edge Function, which emails everyone
- * on the subscribers list about this product. See supabase/functions/notify-new-arrival/.
- */
-export const notifyNewArrival = async (productId) => {
-  try {
-    const { error } = await supabase.functions.invoke('notify-new-arrival', {
-      body: { productId },
-    });
-    if (error) console.error('notifyNewArrival:', error);
-  } catch (err) {
-    console.error('notifyNewArrival:', err);
-  }
+/** What the "Email subscribers" box needs: how many people, and past sends. */
+export const fetchDropEmailInfo = async (productId) => {
+  const [people, past] = await Promise.all([
+    supabase.from('subscribers').select('id', { count: 'exact', head: true }).eq('is_active', true),
+    supabase.from('drop_emails').select('sent, total, created_at, finished_at')
+      .eq('product_id', productId).order('created_at', { ascending: false }),
+  ]);
+  if (people.error || past.error) throw people.error || past.error;
+  return { people: people.count, past: past.data.filter(e => e.sent > 0 || !e.finished_at) };
+};
+
+/** options: { test: true } for a copy to yourself, or { sendId, again } for everyone. */
+export const sendDropEmail = async (productId, options) => {
+  const { data, error } = await supabase.functions.invoke('notify-new-arrival', { body: { productId, ...options } });
+  if (error) throw error;
+  return data;
 };
 
 export const deleteProductById = async (productId) => {

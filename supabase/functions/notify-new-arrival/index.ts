@@ -1,49 +1,26 @@
-// supabase/functions/notify-new-arrival/index.ts
+// Sends the "new drop" email. Only runs when an admin presses the button in the
+// admin panel (src/pages/AdminPage.jsx, Products tab).
 //
-// Triggered from the client (see src/services/adminService.js -> notifyNewArrival)
-// whenever a product is flagged as a new arrival — either via the "New Arrival"
-// toggle in the admin panel, or on initial product creation.
+// Body: { productId, test: true }            – sends one copy to the admin asking
+//       { productId, sendId, again?: true }  – sends to every active subscriber
 //
-// Fetches the product + the active subscriber list, then sends a branded
-// "new drop" email to every subscriber via Resend.
-//
-// ── Required secrets (set with `supabase secrets set KEY=value`) ───────────
-//   RESEND_API_KEY   — API key from https://resend.com
-//   RESEND_FROM       — verified sender, e.g. "SEE.COM <drops@yourdomain.com>"
-//   SITE_URL          — e.g. https://seecom.vercel.app (defaults to that if unset)
-//
-// SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are auto-injected by Supabase —
-// no need to set those yourself. The service role key is required here
-// specifically so this function can read the subscribers table, which is
-// locked down from the client (INSERT-only) by RLS.
+// Secrets: RESEND_API_KEY, and RESEND_FROM if the sender should be something
+// other than drops@swagsee.com.
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-
+const URL_ = Deno.env.get('SUPABASE_URL');
+const KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY');
-const RESEND_FROM    = Deno.env.get('RESEND_FROM') || 'SEE.COM <drops@see.com>';
-const SITE_URL       = Deno.env.get('SITE_URL') || 'https://seecom.vercel.app';
+const RESEND_URL = Deno.env.get('RESEND_API_URL') || 'https://api.resend.com'; // only tests change this
+const FROM = Deno.env.get('RESEND_FROM') || 'SEE.COM <drops@swagsee.com>';
+const SITE = 'https://www.swagsee.com';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const supabaseAdmin = createClient(
-  Deno.env.get('SUPABASE_URL'),
-  Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'),
-);
+// The admin check is the real protection; this only stops other websites using
+// a visitor's browser.
+const ORIGINS = ['https://swagsee.com', 'https://www.swagsee.com', 'https://seecom.vercel.app',
+  ...(Deno.env.get('EXTRA_ORIGINS') || '').split(',').filter(Boolean)];
 
-// Edge Functions live on the same project host, under /functions/v1/<name>
-const FUNCTIONS_BASE = `${Deno.env.get('SUPABASE_URL')}/functions/v1`;
-
-// Which sites a browser may call this from. The admin check below is the real
-// protection; this only stops other websites using a visitor's browser.
-const ALLOWED_ORIGINS = ['https://swagsee.com', 'https://www.swagsee.com', 'https://seecom.vercel.app'];
-const corsHeaders = {
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Vary': 'Origin',
-};
-
-const json = (body, status = 200) => new Response(JSON.stringify(body), {
-  status,
-  headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-});
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Product text goes into HTML, so neutralise anything that could be markup.
 const escapeHtml = (v) => String(v ?? '')
@@ -51,21 +28,30 @@ const escapeHtml = (v) => String(v ?? '')
   .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 // Only images from our own product bucket may appear in an email.
-const IMAGE_PREFIX = `${Deno.env.get('SUPABASE_URL')}/storage/v1/object/public/product-images/`;
+const IMAGE_PREFIX = `${URL_}/storage/v1/object/public/product-images/`;
 
-// The site's public key passes verify_jwt, so that check alone lets anyone in.
-// Require a real signed-in user whose profile role is admin.
-async function isAdmin(req) {
-  const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
-  if (!token) return false;
-  const { data, error } = await supabaseAdmin.auth.getUser(token);
-  if (error || !data?.user) return false;
-  const { data: profile } = await supabaseAdmin
-    .from('profiles').select('role').eq('id', data.user.id).maybeSingle();
-  return profile?.role === 'admin';
+const db = (path, init = {}) => fetch(`${URL_}/rest/v1/${path}`, {
+  ...init,
+  headers: { apikey: KEY, Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json', ...init.headers },
+});
+async function rows(path) {
+  const res = await db(path);
+  if (!res.ok) throw new Error(`Database said ${res.status}`);
+  return res.json();
 }
 
-const fmtNaira = (n) => `₦${Number(n).toLocaleString('en-NG')}`;
+// The site's public key gets past the gateway, so check for a real admin here.
+async function getAdmin(req) {
+  const auth = req.headers.get('Authorization') || '';
+  const res = await fetch(`${URL_}/auth/v1/user`, { headers: { apikey: KEY, Authorization: auth } });
+  if (!res.ok) return null;
+  const user = await res.json();
+  if (!UUID.test(user?.id ?? '')) return null;
+  const [profile] = await rows(`profiles?id=eq.${user.id}&select=role`);
+  return profile?.role === 'admin' ? user : null;
+}
+
+const fmtNaira = (n) => `₦${Math.round(Number(n)).toLocaleString('en-NG')}`;
 
 function buildEmailHtml(product, unsubscribeUrl) {
   const name  = escapeHtml(product.name);
@@ -76,6 +62,7 @@ function buildEmailHtml(product, unsubscribeUrl) {
 
   return `
   <html>
+    <head><meta charset="utf-8" /></head>
     <body style="margin:0;padding:0;background-color:#f5f5f5;font-family:Helvetica,Arial,sans-serif;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f5f5f5;padding:32px 0;">
         <tr>
@@ -117,7 +104,7 @@ function buildEmailHtml(product, unsubscribeUrl) {
               <!-- CTA -->
               <tr>
                 <td style="padding:16px 24px 32px;text-align:center;">
-                  <a href="${SITE_URL}" style="display:inline-block;background-color:#000000;color:#ffffff;text-decoration:none;font-size:11px;font-weight:700;letter-spacing:2px;padding:14px 32px;">
+                  <a href="${SITE}" style="display:inline-block;background-color:#000000;color:#ffffff;text-decoration:none;font-size:11px;font-weight:700;letter-spacing:2px;padding:14px 32px;">
                     SHOP NOW
                   </a>
                 </td>
@@ -138,7 +125,7 @@ function buildEmailHtml(product, unsubscribeUrl) {
                     No longer want to receive these emails? <a href="${unsubscribeUrl}" style="color:#666666;text-decoration:underline;">Unsubscribe</a>
                   </div>
                   <div style="font-size:10px;color:#bbbbbb;letter-spacing:0.3px;">
-                    © 2026 SEE.COM
+                    © ${new Date().getFullYear()} SEE.COM
                   </div>
                 </td>
               </tr>
@@ -151,91 +138,122 @@ function buildEmailHtml(product, unsubscribeUrl) {
   </html>`;
 }
 
-async function sendEmail(to, html, subject) {
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${RESEND_API_KEY}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ from: RESEND_FROM, to, subject, html }),
-  });
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`Resend error (${res.status}): ${body}`);
+function makeEmail(product, to, token) {
+  const link = `${URL_}/functions/v1/unsubscribe?token=${token}`;
+  return {
+    from: FROM,
+    to: [to],
+    subject: `New drop: ${String(product.name).replace(/[\r\n]+/g, ' ').slice(0, 120)}`,
+    html: buildEmailHtml(product, `${SITE}/?unsubscribe=${token}`),
+    // Gives Gmail and others their own unsubscribe button.
+    ...(token && { headers: { 'List-Unsubscribe': `<${link}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } }),
+  };
+}
+
+// One request carries up to 100 emails. The key makes a retry safe: Resend won't
+// send the same batch twice.
+async function sendBatch(emails, key) {
+  let reason = '';
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt) await sleep(1000 * attempt);
+    let res, body;
+    try {
+      res = await fetch(`${RESEND_URL}/emails/batch`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json',
+          'Idempotency-Key': key, 'x-batch-validation': 'permissive',
+        },
+        body: JSON.stringify(emails),
+      });
+      body = await res.json().catch(() => ({}));
+    } catch {
+      reason = 'Could not reach Resend';
+      continue;
+    }
+    if (res.ok) {
+      const errors = body.errors ?? [];
+      return { sent: emails.length - errors.length, reason: errors[0]?.message ?? '' };
+    }
+    reason = String(body.message || `Resend said ${res.status}`).slice(0, 300);
+    if (res.status !== 429 && res.status < 500) break; // trying again won't help
+    if (/quota/i.test(`${body.name} ${body.message}`)) break;
   }
+  return { sent: 0, reason };
 }
 
 async function handle(req) {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  if (req.method !== 'POST') return [405, { error: 'Method not allowed' }];
+  const admin = await getAdmin(req);
+  if (!admin) return [403, { error: 'Admins only' }];
+  if (!RESEND_API_KEY) return [200, { status: 'error', reason: 'No Resend key is saved in Supabase' }];
 
-  if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
-  if (!(await isAdmin(req))) return json({ error: 'Admins only' }, 403);
+  const { productId, sendId, test, again } = await req.json().catch(() => ({}));
+  if (!UUID.test(productId ?? '') || (!test && !UUID.test(sendId ?? ''))) return [400, { error: 'Bad request' }];
 
-  if (!RESEND_API_KEY) {
-    return new Response(JSON.stringify({ error: 'RESEND_API_KEY is not configured' }), {
-      status: 500,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+  const [product] = await rows(`products?id=eq.${productId}&select=id,name,price,discount_price,image_1`);
+  if (!product) return [404, { error: 'Product not found' }];
+
+  if (test) {
+    const r = await sendBatch([makeEmail(product, admin.email, '')], crypto.randomUUID());
+    return [200, { status: 'done', test: true, sent: r.sent, failed: 1 - r.sent, total: 1, reason: r.reason, from: FROM }];
   }
 
-  try {
-    const { productId } = await req.json();
-    if (!productId) throw new Error('productId is required');
-
-    const { data: product, error: productErr } = await supabaseAdmin
-      .from('products')
-      .select('id, name, price, discount_price, image_1, is_new_arrival')
-      .eq('id', productId)
-      .single();
-    if (productErr) throw productErr;
-    if (!product.is_new_arrival) return json({ error: 'Product is not marked as a new arrival' }, 409);
-
-    const { data: subscribers, error: subErr } = await supabaseAdmin
-      .from('subscribers')
-      .select('email, unsubscribe_token')
-      .eq('is_active', true);
-    if (subErr) throw subErr;
-
-    if (!subscribers?.length) {
-      return new Response(JSON.stringify({ sent: 0, message: 'No active subscribers' }), {
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-
-    const subject = `New drop: ${String(product.name).replace(/[\r\n]+/g, ' ').slice(0, 120)}`;
-
-    // Send in small batches so one bad address doesn't block the rest
-    const BATCH_SIZE = 40;
-    let sent = 0;
-    let failed = 0;
-
-    for (let i = 0; i < subscribers.length; i += BATCH_SIZE) {
-      const batch = subscribers.slice(i, i + BATCH_SIZE);
-      const results = await Promise.allSettled(
-        batch.map((s) => {
-          const unsubscribeUrl = `${FUNCTIONS_BASE}/unsubscribe?token=${encodeURIComponent(s.unsubscribe_token)}`;
-          return sendEmail(s.email, buildEmailHtml(product, unsubscribeUrl), subject);
-        })
-      );
-      results.forEach((r) => (r.status === 'fulfilled' ? sent++ : failed++));
-    }
-
-    return new Response(JSON.stringify({ sent, failed, total: subscribers.length }), {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
-  } catch (err) {
-    console.error('notify-new-arrival error:', err);
-    return new Response(JSON.stringify({ error: err.message }), {
-      status: 500,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+  if (!again) {
+    const before = await rows(`drop_emails?product_id=eq.${productId}&or=(sent.gt.0,finished_at.is.null)&select=id&limit=1`);
+    if (before.length) return [200, { status: 'already' }];
   }
+
+  const people = [];
+  for (let from = 0; ; from += 1000) {
+    const page = await rows(`subscribers?is_active=eq.true&select=email,unsubscribe_token&order=id&limit=1000&offset=${from}`);
+    people.push(...page);
+    if (page.length < 1000) break;
+  }
+  if (!people.length) return [200, { status: 'done', sent: 0, failed: 0, total: 0, reason: '' }];
+
+  // Saving the record first is what stops a double click from sending twice.
+  const saved = await db('drop_emails', {
+    method: 'POST',
+    body: JSON.stringify({ id: sendId, product_id: productId, product_name: product.name, total: people.length }),
+  });
+  if (saved.status === 409) return [200, { status: 'already' }];
+  if (!saved.ok) throw new Error(`Could not save the record: ${saved.status}`);
+
+  let sent = 0;
+  let reason = '';
+  for (let i = 0; i < people.length; i += 100) {
+    if (i) await sleep(300); // well under Resend's limit
+    const chunk = people.slice(i, i + 100).map((p) => makeEmail(product, p.email, p.unsubscribe_token));
+    const r = await sendBatch(chunk, `${sendId}-${i}`);
+    sent += r.sent;
+    reason ||= r.reason;
+  }
+
+  const result = { sent, failed: people.length - sent, reason: reason || null };
+  const updated = await db(`drop_emails?id=eq.${sendId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ ...result, finished_at: new Date().toISOString() }),
+  });
+  if (!updated.ok) console.error('drop email record not updated', updated.status);
+  if (result.failed) console.error('drop emails failed', result.failed, reason);
+  return [200, { status: 'done', total: people.length, ...result }];
 }
 
 Deno.serve(async (req) => {
-  const res = await handle(req);
-  const origin = req.headers.get('Origin');
-  if (ALLOWED_ORIGINS.includes(origin)) res.headers.set('Access-Control-Allow-Origin', origin);
-  return res;
+  const origin = req.headers.get('Origin') ?? '';
+  const headers = {
+    'Content-Type': 'application/json', Vary: 'Origin',
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    ...(ORIGINS.includes(origin) && { 'Access-Control-Allow-Origin': origin }),
+  };
+  if (req.method === 'OPTIONS') return new Response('ok', { headers });
+  try {
+    const [status, body] = await handle(req);
+    return new Response(JSON.stringify(body), { status, headers });
+  } catch (err) {
+    console.error('notify-new-arrival', err?.message);
+    return new Response(JSON.stringify({ error: 'Something went wrong' }), { status: 500, headers });
+  }
 });

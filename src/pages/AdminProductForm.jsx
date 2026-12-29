@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { uploadProductImage, createProduct, notifyIfNewArrival } from '../services/productAdmin';
+import { uploadProductImage, createProduct } from '../services/productAdmin';
 
 // Every measurement column that can ever appear in a size guide. Per-product,
 // the admin ticks which of these actually apply — some pieces skip Shoulder,
@@ -174,7 +174,6 @@ export default function AdminProductForm({ onProductCreated }) {
       };
 
       const product = await createProduct(productData, inventory);
-      notifyIfNewArrival(product);
 
       setSuccess(true);
       setFormData({
@@ -301,7 +300,7 @@ export default function AdminProductForm({ onProductCreated }) {
             style={{ width: '18px', height: '18px', cursor: 'pointer' }}
           />
           <label htmlFor="is_new_arrival" style={{ fontWeight: '600', cursor: 'pointer' }}>
-            Mark as New Arrival (max 6 products)
+            Mark as New Arrival (max 6 products, sends no email)
           </label>
         </div>
 

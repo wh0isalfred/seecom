@@ -5,7 +5,7 @@ import { updateProductDetails } from '../services/adminService';
 import {
   fetchAllOrders, updateOrderStatus, updatePaymentStatus, saveTrackingInfo,
   fetchAllInventory, saveStock, fetchPayments, resolvePayment, resolveOrder, recheckPayment,
-  fetchAllProducts, toggleNewArrival, toggleMadeToOrder, deleteProductById,
+  fetchAllProducts, fetchDropEmailInfo, sendDropEmail, toggleNewArrival, toggleMadeToOrder, deleteProductById,
 } from '../services/adminService';
 
 // ── Status config ─────────────────────────────────────────────────────────────
@@ -783,6 +783,7 @@ function ProductsTab({ isMobile = false }) {
   const [discOn, setDiscOn]     = useState(discount.active);
   const [discSaving, setDiscSaving] = useState(false);
   const [discSaved, setDiscSaved]   = useState(false);
+  const [emailing, setEmailing]     = useState(null);
 
   useEffect(() => { setDiscPct(String(discount.percent)); setDiscOn(discount.active); }, [discount.percent, discount.active]);
 
@@ -884,7 +885,7 @@ function ProductsTab({ isMobile = false }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {products.map(p => (
             <div key={p.id} style={{ backgroundColor: '#fff', border: '1px solid #f0f0f0', overflow: 'hidden' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '44px 1fr auto', alignItems: 'center', gap: 12, padding: '12px 16px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '44px 1fr' : '44px 1fr auto', alignItems: 'center', gap: 12, padding: '12px 16px' }}>
                 <div style={{ width: 44, height: 52, backgroundImage: p.image_1 ? `url(${p.image_1})` : 'none', backgroundSize: 'cover', backgroundPosition: 'center', backgroundColor: '#f5f5f5' }} />
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontFamily: "'Space Grotesk', sans-serif", fontWeight: 700, fontSize: 12, letterSpacing: '0.04em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</div>
@@ -894,9 +895,12 @@ function ProductsTab({ isMobile = false }) {
                     {p.discount_price && <span style={{ color: '#be1826', fontWeight: 600 }}>→ {fmt(p.discount_price)}</span>}
                   </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, ...(isMobile && { gridColumn: '1 / -1', flexWrap: 'wrap' }) }}>
                   <button onClick={() => editing === p.id ? setEditing(null) : startEdit(p)} style={{ padding: '4px 10px', border: '1px solid #e8e8e8', background: editing === p.id ? '#f5f5f5' : '#fff', color: '#555', fontFamily: "'Space Grotesk', sans-serif", fontWeight: 700, fontSize: 9, letterSpacing: '0.08em', textTransform: 'uppercase', cursor: 'pointer', WebkitTapHighlightColor: 'transparent' }}>
                     {editing === p.id ? '✕' : 'Edit'}
+                  </button>
+                  <button onClick={() => setEmailing(emailing === p.id ? null : p.id)} style={{ padding: '4px 10px', border: '1px solid #e8e8e8', background: emailing === p.id ? '#f5f5f5' : '#fff', color: '#555', fontFamily: "'Space Grotesk', sans-serif", fontWeight: 700, fontSize: 9, letterSpacing: '0.08em', textTransform: 'uppercase', cursor: 'pointer', WebkitTapHighlightColor: 'transparent' }}>
+                    Email
                   </button>
                   <button onClick={() => handleToggleNewArrival(p.id, p.is_new_arrival)} disabled={toggling[p.id]} style={{ padding: '4px 8px', border: '1px solid', borderRadius: 12, background: p.is_new_arrival ? '#000' : '#fff', color: p.is_new_arrival ? '#fff' : '#bbb', borderColor: p.is_new_arrival ? '#000' : '#e8e8e8', fontFamily: "'Space Grotesk', sans-serif", fontWeight: 700, fontSize: 8, letterSpacing: '0.08em', textTransform: 'uppercase', cursor: 'pointer', opacity: toggling[p.id] ? 0.5 : 1, WebkitTapHighlightColor: 'transparent' }}>
                     New
@@ -921,6 +925,8 @@ function ProductsTab({ isMobile = false }) {
                   )}
                 </div>
               </div>
+
+              {emailing === p.id && <DropEmailBox product={p} onClose={() => setEmailing(null)} />}
 
               {/* Edit form — smooth slide */}
               <div style={{ overflow: 'hidden', maxHeight: editing === p.id ? '500px' : '0', transition: 'max-height 0.28s ease' }}>
@@ -948,6 +954,67 @@ function ProductsTab({ isMobile = false }) {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+// ── New-drop email ────────────────────────────────────────────────────────────
+function DropEmailBox({ product, onClose }) {
+  const [info, setInfo]     = useState(null);
+  const [busy, setBusy]     = useState('');
+  const [note, setNote]     = useState(null); // { ok, text }
+  const [sent, setSent]     = useState(false);
+  const [sendId]            = useState(() => crypto.randomUUID());
+
+  useEffect(() => {
+    fetchDropEmailInfo(product.id).then(setInfo)
+      .catch(() => setNote({ ok: false, text: "Couldn't load your subscribers. Close this and try again." }));
+  }, [product.id]);
+
+  const last = info?.past[0];
+
+  const send = async (test) => {
+    setBusy(test ? 'test' : 'all');
+    setNote(null);
+    try {
+      const r = await sendDropEmail(product.id, test ? { test: true } : { sendId, again: !!last });
+      if (r.status === 'error') setNote({ ok: false, text: r.reason });
+      else if (r.status === 'already') { setSent(true); setNote({ ok: false, text: 'This has already been sent. Nothing was sent again.' }); }
+      else if (test) setNote(r.sent ? { ok: true, text: `Test sent to your own email, from ${r.from}` } : { ok: false, text: `Test not sent: ${r.reason}` });
+      else {
+        setSent(true);
+        setNote({ ok: !r.failed, text: `Sent to ${r.sent} of ${r.total}.${r.failed ? ` ${r.failed} failed: ${r.reason}` : ''}` });
+      }
+    } catch {
+      if (!test) setSent(true);
+      setNote({ ok: false, text: test ? "Test didn't go through. Try again." : "We lost the connection, so some emails may have gone out. Check Resend before sending again." });
+    }
+    setBusy('');
+  };
+
+  return (
+    <div style={{ borderTop: '1px solid #f5f5f5', padding: 16, backgroundColor: '#fafafa', fontSize: 12, color: '#555' }}>
+      <div style={{ fontFamily: "'Space Grotesk', sans-serif", fontWeight: 700, fontSize: 11, letterSpacing: '0.08em', color: '#000', marginBottom: 8 }}>
+        Email “{product.name}” as a new drop
+      </div>
+      {info && !sent && <p style={{ margin: '0 0 10px' }}>{info.people === 0 ? 'Nobody is on your list yet.' : `This goes to ${info.people} ${info.people === 1 ? 'person' : 'people'}. It can't be undone.`}</p>}
+      {last && !sent && (
+        <p style={{ margin: '0 0 10px', color: '#be1826' }}>
+          You already emailed this product on {new Date(last.created_at).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' })}. Sending again emails everyone again.
+        </p>
+      )}
+      {note && <p role="status" style={{ margin: '0 0 10px', color: note.ok ? '#16a34a' : '#be1826' }}>{note.text}</p>}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {!sent && (
+          <>
+            <button onClick={() => send(true)} disabled={!!busy} style={{ ...btnSt, background: '#fff', color: '#000', border: '1px solid #e8e8e8' }}>{busy === 'test' ? 'Sending...' : 'Send me a test'}</button>
+            <button onClick={() => send(false)} disabled={!!busy || !info?.people} style={{ ...btnSt, background: '#be1826', opacity: busy || !info?.people ? 0.5 : 1 }}>
+              {busy === 'all' ? 'Sending...' : last ? 'Send to everyone again' : 'Send to everyone'}
+            </button>
+          </>
+        )}
+        <button onClick={onClose} disabled={!!busy} style={{ ...btnSt, background: '#f5f5f5', color: '#000' }}>{sent ? 'Close' : 'Cancel'}</button>
+      </div>
     </div>
   );
 }

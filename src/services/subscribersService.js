@@ -30,13 +30,14 @@ export const subscribeEmail = async (rawEmail) => {
     throw err;
   }
 
-  const { error } = await supabase.from('subscribers').insert([{ email }]);
+  const { data, error } = await supabase.rpc('subscribe', { p_email: email });
+  if (error) throw error;
 
-  if (error) {
-    // Postgres unique_violation — they're already on the list
-    if (error.code === '23505') return { ok: true, alreadySubscribed: true };
-    throw error;
-  }
+  return { ok: true, alreadySubscribed: data === 'already' };
+};
 
-  return { ok: true, alreadySubscribed: false };
+/** Takes someone off the list, using the token from their email. */
+export const unsubscribe = async (token) => {
+  const { error } = await supabase.rpc('unsubscribe', { p_token: token });
+  if (error) throw error;
 };
