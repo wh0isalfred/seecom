@@ -28,6 +28,9 @@ function readItems(items: any) {
 }
 
 Deno.serve(endpoint(async (body, req) => {
+  // The real on/off switch. The website's switch only hides the button.
+  if (Deno.env.get('CHECKOUT_OPEN') !== 'true') return { status: 'paused' };
+
   const items = readItems(body.items), customer = readCustomer(body.customer);
   if (!UUID.test(body.requestId) || (body.replaces && !UUID.test(body.replaces)) || !items || !customer
       || !Number.isSafeInteger(body.expectedTotal) || Math.abs(body.expectedTotal) > 2e9) return { status: 'invalid' };

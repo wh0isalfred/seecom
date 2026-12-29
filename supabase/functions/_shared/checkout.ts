@@ -1,7 +1,7 @@
 // Shared by start-checkout, confirm-payment and paystack-webhook.
 //
 // Secrets: PAYSTACK_SECRET_KEY (required). PAYSTACK_WEBHOOK_SECRET is only needed
-// for Paystack's newer signature. SUPABASE_URL and the service key are built in.
+// for Paystack's newer signature. start-checkout stays off until CHECKOUT_OPEN is true. SUPABASE_URL and the service key are built in.
 
 const URL_BASE    = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;

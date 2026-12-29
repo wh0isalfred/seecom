@@ -126,6 +126,9 @@ export default function CheckoutPage({ cart = [], setCart, onNavigate }) {
       case 'problem': case 'mismatched': case 'duplicate': case 'refunded': case 'disputed':
         setError(`We received a payment that needs checking${result.reference ? ` (ref: ${result.reference})` : ''}. Please contact us with this reference. Don't pay again.`);
         return;
+      case 'paused':
+        setError('Checkout is paused for now. You have not been charged. Please check back soon.');
+        return;
       case 'too_many':
         setError('Too many checkout attempts. Please wait a while and try again. You have not been charged.');
         return;
