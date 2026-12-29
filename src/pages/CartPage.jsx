@@ -54,7 +54,7 @@ export default function CartPage({ cart = [], setCart, onNavigate }) {
         const { data, error } = await supabase
           .from('orders')
           .select('id, order_number, total, created_at, order_status, tracking_number, carrier, shipped_at, shipping_state, order_items(name:product_name, size, color, quantity, price:price_per_item, image:product_image_url)')
-          .eq('customer_email', session.user.email)
+          .eq('user_id', session.user.id)
           .not('order_status', 'in', '(delivered,cancelled)')
           .order('created_at', { ascending: false });
 
@@ -70,35 +70,15 @@ export default function CartPage({ cart = [], setCart, onNavigate }) {
         }
       } else {
         // Guest — sync status from Supabase using stored IDs
-        let stored = JSON.parse(localStorage.getItem('pendingOrders') || '[]');
-
-        // Recovery: if pendingOrders was cleared, rebuild from guestOrderIds
-        if (stored.length === 0) {
-          const guestIds = JSON.parse(localStorage.getItem('guestOrderIds') || '[]');
-          if (guestIds.length > 0) {
-            const { data: recovered, error: recErr } = await supabase
-              .from('orders')
-              .select('id, order_number, total, created_at, order_status, tracking_number, carrier, shipped_at, shipping_state, order_items(name:product_name, size, color, quantity, price:price_per_item, image:product_image_url)')
-              .in('id', guestIds)
-              .not('order_status', 'in', '(delivered,cancelled)');
-            if (recErr) console.error('Guest order recovery error:', recErr);
-            if (recovered?.length) {
-              stored = recovered.map(o => ({ ...o, items: o.order_items || [] }));
-              localStorage.setItem('pendingOrders', JSON.stringify(stored));
-            }
-          }
-        }
+        const stored = JSON.parse(localStorage.getItem('pendingOrders') || '[]');
 
         if (!stored.length) return;
-        const ids = stored.map(o => o.id).filter(Boolean);
-        if (!ids.length) return;
+        // Guests can't read the orders table. The order's token fetches its status only.
+        const results = await Promise.all(stored
+          .filter(o => o.id && o.confirm_token)
+          .map(o => supabase.rpc('get_guest_order', { p_order_id: o.id, p_token: o.confirm_token })));
+        const data = results.flatMap(res => res.data || []);
 
-        const { data } = await supabase
-          .from('orders')
-          .select('id, order_status, tracking_number, carrier, shipped_at, shipping_state')
-          .in('id', ids);
-
-        if (!data) return;
         const now = Date.now();
         const active = stored.map(o => {
           const live = data.find(d => d.id === o.id);
