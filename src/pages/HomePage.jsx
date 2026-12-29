@@ -168,7 +168,7 @@ export default function HomePage({ onNavigate }) {
               preload="auto"
               poster={heroPoster}
               fetchpriority="high"
-              style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center' }}
+              style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'left top' }} // keeps the face in view at every width
             >
               <source src={heroVideoDesktop} type="video/mp4" />
             </video>
