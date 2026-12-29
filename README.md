@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.swagsee.com"><img src="src/assets/hero-poster.jpg" alt="The red see.Com half-zip hoodie" width="100%"></a>
+  <a href="https://www.swagsee.com"><img src="docs/intro.png" alt="The 3D intro page on swagsee.com" width="100%"></a>
 </p>
 
 see.Com makes T-shirts and chains in limited pieces. This is the code behind the online store.
@@ -21,7 +21,8 @@ Built with React and Vite.
 
 ## Credits
 
-Design and development by [Alfred Enyinna](https://github.com/wh0isalfred).
+Design and development by Alfred Enyinna.<br>
+[GitHub](https://github.com/wh0isalfred) · [LinkedIn](https://www.linkedin.com/in/wh0isalfred)
 
 ## Copyright
 
