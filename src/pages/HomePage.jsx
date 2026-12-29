@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import ViewToggle from '../components/ViewToggle';
 import heroVideoDesktop from '../assets/hero-video-desktop.mp4';
-import heroVideoMobile  from '../assets/hero-video-mobile.mp4';
+import heroImageMobile  from '../assets/hero-mobile.webp';
 import heroPoster       from '../assets/hero-poster.jpg';
 import shopAllImage  from '../assets/shopallsection.jpeg';
 import lookbookImage from '../assets/lookbook3.webp';
@@ -140,33 +140,19 @@ export default function HomePage({ onNavigate }) {
           overflow: 'hidden',
         }}
       >
-        {/* Hero video — starts scaled, zooms to normal, muted + looping autoplay */}
+        {/* Photo on phones, looping video on desktop — both start scaled and zoom to normal */}
         {isMobile ? (
-          <div style={{
-            position: 'absolute', inset: 0,
-            display: 'flex', flexDirection: 'column',
-            animation: heroReady ? 'heroImgIn 1.6s cubic-bezier(0.25,0.1,0.25,1) both' : 'none',
-          }}>
-            {/* Top bar — blends the page black into the video's white top edge */}
-            <div style={{ flex: 1, background: 'linear-gradient(to bottom, #111 0%, #fefefe 100%)' }} />
-            <div style={{ width: '100%', aspectRatio: '1920 / 1004', flexShrink: 0 }}>
-              <video
-                key="mobile"
-                autoPlay
-                muted
-                loop
-                playsInline
-                preload="auto"
-                poster={heroPoster}
-                fetchpriority="high"
-                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-              >
-                <source src={heroVideoMobile} type="video/mp4" />
-              </video>
-            </div>
-            {/* Bottom bar — continues the video's white edge down into the page black / vignette */}
-            <div style={{ flex: 1, background: 'linear-gradient(to bottom, #fefefe 0%, #111 100%)' }} />
-          </div>
+          <img
+            src={heroImageMobile}
+            alt="Red see.Com half-zip hoodie"
+            fetchPriority="high"
+            style={{
+              position: 'absolute', inset: 0,
+              width: '100%', height: '100%',
+              objectFit: 'cover', objectPosition: 'center',
+              animation: heroReady ? 'heroImgIn 1.6s cubic-bezier(0.25,0.1,0.25,1) both' : 'none',
+            }}
+          />
         ) : (
           <div style={{
             position: 'absolute', inset: 0,
