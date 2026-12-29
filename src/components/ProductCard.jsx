@@ -84,7 +84,8 @@ export default function ProductCard({ product, showPrice, onProductClick }) {
           backgroundRepeat: 'no-repeat',
           transition: 'transform 0.5s cubic-bezier(0.16,1,0.3,1)',
           transform: hovering ? 'scale(1.03)' : 'scale(1)',
-          filter: product.is_out_of_stock ? 'blur(2.5px) brightness(0.94)' : 'none',
+          // Blur only. Darkening would turn the photo's white background into a grey box.
+          filter: product.is_out_of_stock ? 'blur(2.5px)' : 'none',
         }} />
 
         {/* Sold out badge — bottom-left, above the dimmed image */}
