@@ -31,14 +31,45 @@ const supabaseAdmin = createClient(
 // Edge Functions live on the same project host, under /functions/v1/<name>
 const FUNCTIONS_BASE = `${Deno.env.get('SUPABASE_URL')}/functions/v1`;
 
+// Which sites a browser may call this from. The admin check below is the real
+// protection; this only stops other websites using a visitor's browser.
+const ALLOWED_ORIGINS = ['https://swagsee.com', 'https://www.swagsee.com', 'https://seecom.vercel.app'];
 const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Vary': 'Origin',
 };
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), {
+  status,
+  headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+});
+
+// Product text goes into HTML, so neutralise anything that could be markup.
+const escapeHtml = (v) => String(v ?? '')
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+// Only images from our own product bucket may appear in an email.
+const IMAGE_PREFIX = `${Deno.env.get('SUPABASE_URL')}/storage/v1/object/public/product-images/`;
+
+// The site's public key passes verify_jwt, so that check alone lets anyone in.
+// Require a real signed-in user whose profile role is admin.
+async function isAdmin(req) {
+  const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  if (!token) return false;
+  const { data, error } = await supabaseAdmin.auth.getUser(token);
+  if (error || !data?.user) return false;
+  const { data: profile } = await supabaseAdmin
+    .from('profiles').select('role').eq('id', data.user.id).maybeSingle();
+  return profile?.role === 'admin';
+}
 
 const fmtNaira = (n) => `₦${Number(n).toLocaleString('en-NG')}`;
 
 function buildEmailHtml(product, unsubscribeUrl) {
+  const name  = escapeHtml(product.name);
+  const image = String(product.image_1 || '').startsWith(IMAGE_PREFIX) ? escapeHtml(product.image_1) : '';
   const price = product.discount_price
     ? `<span style="text-decoration:line-through;color:#999;margin-right:8px;">${fmtNaira(product.price)}</span><span style="color:#be1826;font-weight:700;">${fmtNaira(product.discount_price)}</span>`
     : `<span style="font-weight:700;">${fmtNaira(product.price)}</span>`;
@@ -66,10 +97,10 @@ function buildEmailHtml(product, unsubscribeUrl) {
               </tr>
 
               <!-- Product image -->
-              ${product.image_1 ? `
+              ${image ? `
               <tr>
                 <td style="padding:20px 24px 0;">
-                  <img src="${product.image_1}" alt="${product.name}" width="432" style="width:100%;height:auto;display:block;border:1px solid #f0f0f0;" />
+                  <img src="${image}" alt="${name}" width="432" style="width:100%;height:auto;display:block;border:1px solid #f0f0f0;" />
                 </td>
               </tr>` : ''}
 
@@ -77,7 +108,7 @@ function buildEmailHtml(product, unsubscribeUrl) {
               <tr>
                 <td style="padding:20px 24px 8px;text-align:center;">
                   <div style="font-size:20px;font-weight:600;color:#000000;letter-spacing:0.5px;margin-bottom:8px;">
-                    ${product.name}
+                    ${name}
                   </div>
                   <div style="font-size:14px;">${price}</div>
                 </td>
@@ -135,8 +166,11 @@ async function sendEmail(to, html, subject) {
   }
 }
 
-Deno.serve(async (req) => {
+async function handle(req) {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+
+  if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
+  if (!(await isAdmin(req))) return json({ error: 'Admins only' }, 403);
 
   if (!RESEND_API_KEY) {
     return new Response(JSON.stringify({ error: 'RESEND_API_KEY is not configured' }), {
@@ -151,10 +185,11 @@ Deno.serve(async (req) => {
 
     const { data: product, error: productErr } = await supabaseAdmin
       .from('products')
-      .select('id, name, price, discount_price, image_1')
+      .select('id, name, price, discount_price, image_1, is_new_arrival')
       .eq('id', productId)
       .single();
     if (productErr) throw productErr;
+    if (!product.is_new_arrival) return json({ error: 'Product is not marked as a new arrival' }, 409);
 
     const { data: subscribers, error: subErr } = await supabaseAdmin
       .from('subscribers')
@@ -168,7 +203,7 @@ Deno.serve(async (req) => {
       });
     }
 
-    const subject = `New drop: ${product.name}`;
+    const subject = `New drop: ${String(product.name).replace(/[\r\n]+/g, ' ').slice(0, 120)}`;
 
     // Send in small batches so one bad address doesn't block the rest
     const BATCH_SIZE = 40;
@@ -179,7 +214,7 @@ Deno.serve(async (req) => {
       const batch = subscribers.slice(i, i + BATCH_SIZE);
       const results = await Promise.allSettled(
         batch.map((s) => {
-          const unsubscribeUrl = `${FUNCTIONS_BASE}/unsubscribe?token=${s.unsubscribe_token}`;
+          const unsubscribeUrl = `${FUNCTIONS_BASE}/unsubscribe?token=${encodeURIComponent(s.unsubscribe_token)}`;
           return sendEmail(s.email, buildEmailHtml(product, unsubscribeUrl), subject);
         })
       );
@@ -196,4 +231,11 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
+}
+
+Deno.serve(async (req) => {
+  const res = await handle(req);
+  const origin = req.headers.get('Origin');
+  if (ALLOWED_ORIGINS.includes(origin)) res.headers.set('Access-Control-Allow-Origin', origin);
+  return res;
 });

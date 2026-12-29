@@ -17,6 +17,10 @@ const NG_STATES = [
 
 const fmt = (n) => `₦${(n || 0).toLocaleString()}`;
 
+// Browsers can't save orders until checkout is rebuilt on the server, so this
+// must stay true until then. Otherwise customers could pay and get no order.
+const CHECKOUT_PAUSED = true;
+
 export default function CheckoutPage({ cart = [], setCart, onNavigate }) {
   const [form, setForm] = useState({
     firstName: '', lastName: '', email: '',
@@ -96,6 +100,7 @@ export default function CheckoutPage({ cart = [], setCart, onNavigate }) {
   const set = (e) => setForm(f => ({ ...f, [e.target.name]: e.target.value }));
 
   const validate = () => {
+    if (CHECKOUT_PAUSED) { setError('Checkout is paused for now. You have not been charged. Please check back soon.'); return false; }
     const required = [
       ['firstName', 'First name'], ['lastName', 'Last name'],
       ['email', 'Email'], ['phone', 'Phone number'],
@@ -572,7 +577,7 @@ function PayButton({ onPay, loading, total }) {
   return (
     <button
       onClick={onPay}
-      disabled={loading}
+      disabled={loading || CHECKOUT_PAUSED}
       style={{
         width: '100%', padding: '16px',
         background: loading ? '#888' : '#be1826',
@@ -584,7 +589,7 @@ function PayButton({ onPay, loading, total }) {
         minHeight: '52px',
       }}
     >
-      {loading ? 'PROCESSING...' : `PAY ${formatPrice(total)}`}
+      {CHECKOUT_PAUSED ? 'CHECKOUT PAUSED' : loading ? 'PROCESSING...' : `PAY ${formatPrice(total)}`}
     </button>
   );
 }
