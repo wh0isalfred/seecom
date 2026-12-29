@@ -22,6 +22,7 @@ const AdminPage         = lazy(() => import('./pages/AdminPage'))
 const TermsPage         = lazy(() => import('./pages/TermsPage'))
 const PrivacyPage       = lazy(() => import('./pages/PrivacyPage'))
 const NoReturnPage      = lazy(() => import('./pages/NoReturnPage'))
+const UnsubscribePage   = lazy(() => import('./pages/UnsubscribePage'))
 
 // Minimal fallback — invisible, no layout shift
 const PageFallback = () => (
@@ -35,6 +36,8 @@ function AppInner() {
   const { user, isAdmin, signOut, loading: authLoading } = useAuth()
 
   const [currentPage, setCurrentPage] = useState('landing')
+  // Set when someone arrives from the unsubscribe link in an email
+  const [unsubToken, setUnsubToken]   = useState(() => new URLSearchParams(window.location.search).get('unsubscribe'))
   const [pageParams, setPageParams]   = useState({})
   const [cart, setCart] = useState(() => {
     try { return JSON.parse(localStorage.getItem('cart') || '[]') } catch { return [] }
@@ -154,6 +157,14 @@ function AppInner() {
 
     goToPage(page, params)
     setSidebarOpen(false)
+  }
+
+  if (unsubToken !== null) {
+    return (
+      <Suspense fallback={<PageFallback />}>
+        <UnsubscribePage token={unsubToken} onLeave={() => { setUnsubToken(null); goToPage('home') }} />
+      </Suspense>
+    )
   }
 
   if (!sessionId && currentPage !== 'landing') return null
