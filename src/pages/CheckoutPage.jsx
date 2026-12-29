@@ -4,7 +4,7 @@ import { useCurrency } from '../contexts/CurrencyContext';
 import logoBadge from '../assets/badge.webp';
 
 const SHIPPING_THRESHOLD = 100000;
-const FLAT_SHIPPING      = 1; // just for our test order, goes back to 6500
+const FLAT_SHIPPING      = 6500;
 
 const NG_STATES = [
   'Abia','Adamawa','Akwa Ibom','Anambra','Bauchi','Bayelsa','Benue','Borno',

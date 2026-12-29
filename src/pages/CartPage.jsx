@@ -6,7 +6,7 @@ import { checkOpenCheckout } from '../services/checkoutService';
 import { useCurrency } from '../contexts/CurrencyContext';
 
 const SHIPPING_THRESHOLD = 100000;
-const FLAT_SHIPPING      = 1; // just for our test order, goes back to 6500
+const FLAT_SHIPPING      = 6500;
 
 // Grace window in days before auto-close — flat across all states
 const GRACE_DAYS = 14;
