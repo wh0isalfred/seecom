@@ -4,7 +4,7 @@ import { useCurrency } from '../contexts/CurrencyContext';
 import logoBadge from '../assets/badge.webp';
 
 const SHIPPING_THRESHOLD = 100000;
-const FLAT_SHIPPING      = 6500;
+const FLAT_SHIPPING      = 1; // just for our test order, goes back to 6500
 
 const NG_STATES = [
   'Abia','Adamawa','Akwa Ibom','Anambra','Bauchi','Bayelsa','Benue','Borno',
@@ -14,8 +14,9 @@ const NG_STATES = [
   'Sokoto','Taraba','Yobe','Zamfara',
 ];
 
-// Set VITE_CHECKOUT_OPEN=true to open checkout. Anything else keeps it paused.
-const CHECKOUT_PAUSED = import.meta.env.VITE_CHECKOUT_OPEN !== 'true';
+// The on/off switch is CHECKOUT_OPEN in Supabase. This one only greys out the
+// button: set VITE_CHECKOUT_PAUSED=true in Vercel and redeploy.
+const CHECKOUT_PAUSED = import.meta.env.VITE_CHECKOUT_PAUSED === 'true';
 
 export default function CheckoutPage({ cart = [], setCart, onNavigate }) {
   const [form, setForm] = useState({
