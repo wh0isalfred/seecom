@@ -3,12 +3,12 @@
  */
 export const getEffectivePrice = (product, globalDiscount) => {
   if (product.discount_price && product.discount_price < product.price) {
-    return product.discount_price;
+    return Math.round(product.discount_price);
   }
   if (globalDiscount?.active && globalDiscount?.percent > 0) {
     return Math.round(product.price * (1 - globalDiscount.percent / 100));
   }
-  return product.price;
+  return Math.round(product.price);
 };
 
 export const getDiscountLabel = (product, globalDiscount) => {

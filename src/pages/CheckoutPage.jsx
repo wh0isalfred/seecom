@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
-import { createOrderAfterPayment } from '../services/checkoutService';
+import { startCheckout, waitForOrder, checkOpenCheckout } from '../services/checkoutService';
 import { useCurrency } from '../contexts/CurrencyContext';
-import { supabase } from '../services/supabase';
 import logoBadge from '../assets/badge.webp';
 
 const SHIPPING_THRESHOLD = 100000;
@@ -15,11 +14,8 @@ const NG_STATES = [
   'Sokoto','Taraba','Yobe','Zamfara',
 ];
 
-const fmt = (n) => `₦${(n || 0).toLocaleString()}`;
-
-// Browsers can't save orders until checkout is rebuilt on the server, so this
-// must stay true until then. Otherwise customers could pay and get no order.
-const CHECKOUT_PAUSED = true;
+// Set VITE_CHECKOUT_OPEN=true to open checkout. Anything else keeps it paused.
+const CHECKOUT_PAUSED = import.meta.env.VITE_CHECKOUT_OPEN !== 'true';
 
 export default function CheckoutPage({ cart = [], setCart, onNavigate }) {
   const [form, setForm] = useState({
@@ -29,24 +25,19 @@ export default function CheckoutPage({ cart = [], setCart, onNavigate }) {
   const [loading, setLoading]         = useState(false);
   const [error, setError]             = useState('');
   const [paystackReady, setPaystackReady]       = useState(false);
-  const [flutterwaveReady, setFlutterwaveReady] = useState(false);
-  const [provider, setProvider]       = useState('paystack');
+  const [confirming, setConfirming]   = useState(false);
   const [orderDone, setOrderDone]     = useState(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [isMobile, setIsMobile]       = useState(window.innerWidth < 768);
-  const { currency, convert, formatPrice, rates } = useCurrency();
+  const { formatPrice } = useCurrency();
   const errorBannerRef = useRef(null);
   const mobileBarRef   = useRef(null);
   const [mobileBarHeight, setMobileBarHeight] = useState(160);
 
-  const subtotal = cart.reduce((s, i) => s + i.price * i.quantity, 0);
+  const subtotal = cart.reduce((s, i) => s + Math.round(i.price) * i.quantity, 0);
   const shipping = subtotal >= SHIPPING_THRESHOLD ? 0 : FLAT_SHIPPING;
   const total    = subtotal + shipping;
   const itemCount = cart.reduce((s, i) => s + i.quantity, 0);
-
-  // Paystack can only charge NGN for this account — once a foreign currency
-  // is selected, Flutterwave is the only option regardless of what's stored.
-  const effectiveProvider = currency === 'NGN' ? provider : 'flutterwave';
 
   useEffect(() => {
     const handle = () => setIsMobile(window.innerWidth < 768);
@@ -75,9 +66,10 @@ export default function CheckoutPage({ cart = [], setCart, onNavigate }) {
 
   // Load Paystack
   useEffect(() => {
+    if (CHECKOUT_PAUSED) return;
     if (window.PaystackPop) { setPaystackReady(true); return; }
     const s = document.createElement('script');
-    s.src = 'https://js.paystack.co/v1/inline.js';
+    s.src = 'https://js.paystack.co/v2/inline.js';
     s.async = true;
     s.onload  = () => setPaystackReady(true);
     s.onerror = () => setError('Could not load payment system. Check your connection.');
@@ -85,16 +77,11 @@ export default function CheckoutPage({ cart = [], setCart, onNavigate }) {
     return () => { try { document.head.removeChild(s); } catch { /* script already removed */ } };
   }, []);
 
-  // Load Flutterwave
+  // If they paid earlier and the page was closed, show the order now.
   useEffect(() => {
-    if (window.FlutterwaveCheckout) { setFlutterwaveReady(true); return; }
-    const s = document.createElement('script');
-    s.src = 'https://checkout.flutterwave.com/v3.js';
-    s.async = true;
-    s.onload  = () => setFlutterwaveReady(true);
-    s.onerror = () => setError('Could not load payment system. Check your connection.');
-    document.head.appendChild(s);
-    return () => { try { document.head.removeChild(s); } catch { /* script already removed */ } };
+    checkOpenCheckout().then(result => { if (result.status === 'paid') showResult(result); }).catch(() => {});
+    // Only when the page opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const set = (e) => setForm(f => ({ ...f, [e.target.name]: e.target.value }));
@@ -114,141 +101,79 @@ export default function CheckoutPage({ cart = [], setCart, onNavigate }) {
     return true;
   };
 
-  // Shared by both providers once their payment popup reports success.
-  // Independently verifies with the provider's server-side API (using their
-  // secret key, never the browser) before trusting the payment and creating
-  // the order — a client-side "it succeeded" callback alone is spoofable.
-  const completeOrder = ({ provider, reference, chargedAmount, chargedCurrency }) => {
-    setLoading(true);
-    const rate = currency === 'NGN' ? 1 : (rates[currency] || 1);
-
-    // Timeout guard — without this, a slow/hung verify-payment call (network
-    // hiccup, provider API being slow, anything) leaves the customer staring
-    // at "CONFIRMING ORDER..." forever with no way out.
-    const verifyTimeout = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('verify-payment timed out')), 20000)
-    );
-
-    Promise.race([
-      supabase.functions.invoke('verify-payment', {
-        body: { provider, reference, expectedAmount: chargedAmount, expectedCurrency: chargedCurrency },
-      }),
-      verifyTimeout,
-    ])
-      .then(({ data, error: fnError }) => {
-        if (fnError || !data?.verified) {
-          setLoading(false);
-          setError(`We couldn't verify this payment (ref: ${reference}). If you were charged, contact us with this reference — don't pay again.`);
-          return;
-        }
-
-        createOrderAfterPayment({ formData: form, cart, provider, reference, currency, exchangeRate: rate, total, shipping })
-          .then(order => {
-            const pending = JSON.parse(localStorage.getItem('pendingOrders') || '[]');
-            const newOrder = {
-              id: order.id,
-              confirm_token: order.confirm_token,
-              order_number: order.order_number,
-              total: order.total,
-              created_at: order.created_at,
-              customer_email: order.customer_email,
-              order_status: order.order_status || 'confirmed',
-              items: cart.map(i => ({
-                name: i.name,
-                size: i.size,
-                color: i.color,
-                quantity: i.quantity,
-                price: i.price,
-                image: i.image
-              })),
-            };
-            pending.push(newOrder);
-            localStorage.setItem('pendingOrders', JSON.stringify(pending));
-
-            // Separate key — survives pendingOrders being cleared
-            const guestIds = JSON.parse(localStorage.getItem('guestOrderIds') || '[]');
-            if (!guestIds.includes(order.id)) guestIds.push(order.id);
-            localStorage.setItem('guestOrderIds', JSON.stringify(guestIds));
-
-            setCart([]);
-            setOrderDone(order);
-          })
-          .catch(() => {
-            setError(`Payment verified (ref: ${reference}) but order failed. Contact us with this reference.`);
-          })
-          .finally(() => {
-            setLoading(false);
-          });
-      })
-      .catch(() => {
-        setLoading(false);
-        setError(`We couldn't verify this payment (ref: ${reference}). If you were charged, contact us with this reference — don't pay again.`);
-      });
+  const showResult = (result) => {
+    switch (result.status) {
+      case 'paid':
+        setCart([]);
+        setOrderDone(result.order);
+        return;
+      case 'waiting': case 'pending':
+        setError(`We're still confirming your payment${result.reference ? ` (ref: ${result.reference})` : ''}. If you've paid, don't pay again. Your order will show in your bag once it's confirmed.`);
+        return;
+      case 'not_paid': case 'none':
+        return;
+      case 'unavailable':
+        setError(`Not enough stock: ${result.items.map(i => `${i.name || 'An item'} (${i.size}, ${i.color})${i.available ? `, ${i.available} left` : ' is sold out or in someone else’s checkout'}`).join('; ')}. Please update your bag. You have not been charged.`);
+        return;
+      case 'total_changed':
+        // Show the shop's current prices. Nothing happens until they tap Pay again.
+        setCart(prev => prev.map(i => {
+          const now = result.items.find(n => n.product_id === i.productId && n.size === i.size && n.color === i.color);
+          return now ? { ...i, price: now.unit_price } : i;
+        }));
+        setError(`Prices have changed. Your new total is ${formatPrice(result.total)}. Tap Pay again if you're happy with it. You have not been charged.`);
+        return;
+      case 'problem': case 'mismatched': case 'duplicate': case 'refunded': case 'disputed':
+        setError(`We received a payment that needs checking${result.reference ? ` (ref: ${result.reference})` : ''}. Please contact us with this reference. Don't pay again.`);
+        return;
+      case 'paused':
+        setError('Checkout is paused for now. You have not been charged. Please check back soon.');
+        return;
+      case 'too_many':
+        setError('Too many checkout attempts. Please wait a while and try again. You have not been charged.');
+        return;
+      case 'invalid':
+        setError('Please check your delivery details and bag, then try again.');
+        return;
+      default:
+        setError("We couldn't start your payment. Please try again in a moment. You have not been charged.");
+    }
   };
 
-  const handlePayPaystack = () => {
-    if (!validate()) return;
+  const handlePay = async () => {
+    if (loading || !validate()) return;
     if (!paystackReady || !window.PaystackPop) {
-      setError('Payment system still loading — please wait a moment.');
+      setError('Payment system still loading. Please wait a moment.');
       return;
     }
-    const ref = `SEE-${Date.now()}-${Math.random().toString(36).substr(2,5).toUpperCase()}`;
-    const handler = window.PaystackPop.setup({
-      key:      import.meta.env.VITE_PAYSTACK_PUBLIC_KEY,
-      email:    form.email,
-      amount:   total * 100,
-      currency: 'NGN',
-      ref,
-      metadata: {
-        custom_fields: [
-          { display_name: 'Name',    variable_name: 'name',    value: `${form.firstName} ${form.lastName}` },
-          { display_name: 'Phone',   variable_name: 'phone',   value: form.phone },
-          { display_name: 'Address', variable_name: 'address', value: `${form.address}, ${form.city}, ${form.state}` },
-        ],
-      },
-      callback: function (response) {
-        // Paystack rejects async callbacks — call an async handler inside instead
-        completeOrder({ provider: 'paystack', reference: response.reference, chargedAmount: total, chargedCurrency: 'NGN' });
-      },
-      onClose: () => {},
-    });
-    handler.openIframe();
+    setLoading(true);
+    try {
+      const result = await startCheckout({ form, cart, expectedTotal: total });
+      if (result.status !== 'pay') {
+        // An error here can mean an earlier payment couldn't be checked, so don't say "not charged".
+        if (result.status === 'error') setError("We couldn't reach the shop. Please try again in a moment.");
+        else showResult(result);
+        setLoading(false);
+        return;
+      }
+      new window.PaystackPop().resumeTransaction(result.accessCode, {
+        onSuccess: () => confirm(waitForOrder),
+        // They may have sent a bank transfer before closing the window.
+        onCancel: () => confirm(checkOpenCheckout),
+        onError: () => { setLoading(false); setError('The payment window could not open. Please try again.'); },
+      });
+    } catch {
+      setLoading(false);
+      setError("We couldn't reach the shop. Please try again in a moment.");
+    }
   };
 
-  const handlePayFlutterwave = () => {
-    if (!validate()) return;
-    if (!flutterwaveReady || !window.FlutterwaveCheckout) {
-      setError('Payment system still loading — please wait a moment.');
-      return;
-    }
-    const ref = `SEE-${Date.now()}-${Math.random().toString(36).substr(2,5).toUpperCase()}`;
-    // Flutterwave charges the amount actually shown to the customer — convert
-    // the NGN total into whatever currency they've selected, rounded to cents.
-    const chargeAmount = currency === 'NGN' ? total : Math.round(convert(total) * 100) / 100;
-    window.FlutterwaveCheckout({
-      public_key: import.meta.env.VITE_FLUTTERWAVE_PUBLIC_KEY,
-      tx_ref: ref,
-      amount: chargeAmount,
-      currency,
-      payment_options: 'card,mobilemoney,ussd',
-      customer: {
-        email: form.email,
-        phone_number: form.phone,
-        name: `${form.firstName} ${form.lastName}`,
-      },
-      customizations: {
-        title: 'SEE.COM',
-        description: `Order for ${itemCount} item${itemCount !== 1 ? 's' : ''}`,
-      },
-      callback: (response) => {
-        if (response.status === 'successful' || response.status === 'completed') {
-          completeOrder({ provider: 'flutterwave', reference: response.tx_ref || ref, chargedAmount: chargeAmount, chargedCurrency: currency });
-        } else {
-          setError('Payment was not completed.');
-        }
-      },
-      onclose: () => {},
-    });
+  const confirm = async (check) => {
+    setConfirming(true);
+    try { showResult(await check()); }
+    catch { showResult({ status: 'waiting' }); }
+    setConfirming(false);
+    setLoading(false);
   };
 
   // ── Order success ────────────────────────────────────────────────────────
@@ -264,12 +189,14 @@ export default function CheckoutPage({ cart = [], setCart, onNavigate }) {
           </div>
           <div>
             <h1 style={{ fontFamily: "'Space Grotesk', sans-serif", fontWeight: 700, fontSize: '20px', letterSpacing: '0.06em', color: '#000', margin: '0 0 12px' }}>
-              ORDER CONFIRMED
+              {orderDone.needs_attention ? 'PAYMENT RECEIVED' : 'ORDER CONFIRMED'}
             </h1>
             <p style={{ fontFamily: "'Archivo', sans-serif", fontSize: '14px', color: '#555', lineHeight: 1.7, margin: 0 }}>
               Thank you! Your order<br />
               <strong style={{ color: '#000', fontSize: '15px' }}>{orderDone.order_number}</strong><br />
-              has been placed. We'll message you once it ships.
+              {orderDone.needs_attention
+                ? "is paid for, but an item sold out before your payment reached us. We'll contact you about it."
+                : "has been placed. We'll message you once it ships."}
             </p>
           </div>
           <button onClick={() => onNavigate?.('shop')} style={redBtnFull}>
@@ -300,10 +227,10 @@ export default function CheckoutPage({ cart = [], setCart, onNavigate }) {
     <div style={{ minHeight: '100vh', backgroundColor: '#fff', display: 'flex', flexDirection: 'column' }}>
 
       {/* Loading overlay */}
-      {loading && (
+      {confirming && (
         <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 100000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <div style={{ backgroundColor: '#fff', padding: '28px 40px', fontFamily: "'Space Grotesk', sans-serif", fontWeight: 700, fontSize: '12px', letterSpacing: '0.16em' }}>
-            CONFIRMING ORDER...
+            CONFIRMING PAYMENT...
           </div>
         </div>
       )}
@@ -433,10 +360,9 @@ export default function CheckoutPage({ cart = [], setCart, onNavigate }) {
           {!isMobile && (
             <div style={{ marginTop: '32px' }}>
               <DesktopSummary cart={cart} subtotal={subtotal} shipping={shipping} total={total} />
-              <ProviderPicker provider={effectiveProvider} setProvider={setProvider} currency={currency} />
               <PolicyAcceptance onNavigate={onNavigate} />
-              <PayButton onPay={effectiveProvider === 'flutterwave' ? handlePayFlutterwave : handlePayPaystack} loading={loading} total={total} />
-              <PaystackBadge provider={effectiveProvider} />
+              <PayButton onPay={handlePay} loading={loading} total={total} />
+              <PaystackBadge />
             </div>
           )}
         </div>
@@ -492,10 +418,9 @@ export default function CheckoutPage({ cart = [], setCart, onNavigate }) {
               {error}
             </div>
           )}
-          <ProviderPicker provider={effectiveProvider} setProvider={setProvider} currency={currency} />
           <PolicyAcceptance onNavigate={onNavigate} />
-          <PayButton onPay={effectiveProvider === 'flutterwave' ? handlePayFlutterwave : handlePayPaystack} loading={loading} total={total} />
-          <PaystackBadge provider={effectiveProvider} />
+          <PayButton onPay={handlePay} loading={loading} total={total} />
+          <PaystackBadge />
         </div>
       )}
     </div>
@@ -594,80 +519,6 @@ function PayButton({ onPay, loading, total }) {
   );
 }
 
-function ProviderCard({ label, subtext, active, disabled, onClick }) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      style={{
-        width: '100%', minHeight: 56, padding: '12px 16px',
-        display: 'flex', alignItems: 'center', gap: 14, textAlign: 'left',
-        border: `1.5px solid ${disabled ? '#eee' : (active ? '#bd3b28' : '#e0e0e0')}`,
-        background: active && !disabled ? '#fff8f7' : '#fff',
-        cursor: disabled ? 'not-allowed' : 'pointer',
-        transition: 'border-color 0.15s, background 0.15s',
-      }}
-    >
-      {/* Radio indicator */}
-      <span style={{
-        flexShrink: 0, width: 20, height: 20, borderRadius: '50%',
-        border: `1.5px solid ${disabled ? '#ddd' : (active ? '#bd3b28' : '#ccc')}`,
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-      }}>
-        {active && !disabled && <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#bd3b28' }} />}
-      </span>
-
-      <span>
-        <span style={{
-          display: 'block', fontFamily: "'Space Grotesk', sans-serif", fontWeight: 700,
-          fontSize: 13, letterSpacing: '0.04em', color: disabled ? '#ccc' : '#000',
-        }}>
-          {label}
-        </span>
-        <span style={{
-          display: 'block', fontFamily: "'Archivo', sans-serif", fontSize: 11,
-          color: disabled ? '#ccc' : '#999', marginTop: 2,
-        }}>
-          {subtext}
-        </span>
-      </span>
-    </button>
-  );
-}
-
-function ProviderPicker({ provider, setProvider, currency }) {
-  const paystackDisabled = currency !== 'NGN';
-  return (
-    <div style={{ marginBottom: 16 }}>
-      <p style={{ fontFamily: "'Archivo', sans-serif", fontSize: 10, letterSpacing: '0.1em', color: '#aaa', textTransform: 'uppercase', margin: '0 0 8px' }}>
-        Select Payment Method
-      </p>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <ProviderCard
-          label="Paystack"
-          subtext="Cards, Bank Transfer, USSD"
-          active={provider === 'paystack'}
-          disabled={paystackDisabled}
-          onClick={() => !paystackDisabled && setProvider('paystack')}
-        />
-        <ProviderCard
-          label="Flutterwave"
-          subtext="Cards, USSD, Mobile Money"
-          active={provider === 'flutterwave'}
-          disabled={false}
-          onClick={() => setProvider('flutterwave')}
-        />
-      </div>
-      {paystackDisabled && (
-        <p style={{ fontFamily: "'Archivo', sans-serif", fontSize: '9px', color: '#bbb', margin: '6px 0 0' }}>
-          Paystack only supports Naira — switch currency to use it.
-        </p>
-      )}
-    </div>
-  );
-}
-
 function PolicyAcceptance({ onNavigate }) {
   const linkStyle = { color: '#666', textDecoration: 'underline', textUnderlineOffset: '2px', cursor: 'pointer' };
   return (
@@ -681,15 +532,14 @@ function PolicyAcceptance({ onNavigate }) {
   );
 }
 
-function PaystackBadge({ provider = 'paystack' }) {
-  const label = provider === 'flutterwave' ? 'Secured by Flutterwave' : 'Secured by Paystack';
+function PaystackBadge() {
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginTop: '10px' }}>
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
         <path d="M12 2L3 7v5c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-9-5z" stroke="#ccc" strokeWidth="1.5" strokeLinejoin="round"/>
       </svg>
       <span style={{ fontFamily: "'Archivo', sans-serif", fontSize: '10px', letterSpacing: '0.06em', color: '#ccc', textTransform: 'uppercase' }}>
-        {label}
+        Card or bank transfer · Secured by Paystack
       </span>
     </div>
   );

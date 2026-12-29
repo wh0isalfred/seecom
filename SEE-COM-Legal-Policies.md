@@ -199,7 +199,7 @@ If we cannot reasonably deliver to the address provided, we will contact you usi
 
 The current standard delivery charge is:
 
-- **₦3,500** for orders below ₦100,000; and
+- **₦6,500** for orders below ₦100,000; and
 - **free delivery** for orders with a merchandise subtotal of ₦100,000 or more.
 
 The applicable delivery charge is displayed in your order summary before payment. Discounts that reduce the merchandise subtotal below ₦100,000 may affect eligibility for free delivery.
