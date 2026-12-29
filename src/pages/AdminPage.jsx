@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import AdminProductForm from './AdminProductForm';
 import { useDiscount } from '../contexts/DiscountContext';
 import { updateProductDetails } from '../services/adminService';
@@ -784,12 +784,13 @@ function ProductsTab({ isMobile = false }) {
   const [discSaving, setDiscSaving] = useState(false);
   const [discSaved, setDiscSaved]   = useState(false);
   const [emailing, setEmailing]     = useState(null);
+  const [autoEmail, setAutoEmail]   = useState(null);
 
   useEffect(() => { setDiscPct(String(discount.percent)); setDiscOn(discount.active); }, [discount.percent, discount.active]);
 
   const load = useCallback(() => {
     setLoading(true);
-    fetchAllProducts().then(data => { setProducts(data); setLoading(false); });
+    return fetchAllProducts().then(data => { setProducts(data); setLoading(false); });
   }, []);
   useEffect(() => { load(); }, [load]);
 
@@ -800,9 +801,12 @@ function ProductsTab({ isMobile = false }) {
     setDiscSaving(false);
   };
 
+  // A new arrival emails subscribers by itself, once per product.
+  const emailNow = (id) => { setAutoEmail(id); setEmailing(id); };
+
   const handleToggleNewArrival = async (id, current) => {
     setToggling(t => ({ ...t, [id]: true }));
-    try { await toggleNewArrival(id, !current); setProducts(prev => prev.map(p => p.id === id ? { ...p, is_new_arrival: !current } : p)); }
+    try { await toggleNewArrival(id, !current); setProducts(prev => prev.map(p => p.id === id ? { ...p, is_new_arrival: !current } : p)); if (!current) emailNow(id); }
     catch (e) { console.error(e); }
     setToggling(t => ({ ...t, [id]: false }));
   };
@@ -877,7 +881,7 @@ function ProductsTab({ isMobile = false }) {
 
       {showForm && (
         <div style={{ backgroundColor: '#fff', border: '1px solid #f0f0f0' }}>
-          <AdminProductForm onProductCreated={() => { setShowForm(false); load(); }} />
+          <AdminProductForm onProductCreated={async (p) => { setShowForm(false); await load(); if (p.is_new_arrival) emailNow(p.id); }} />
         </div>
       )}
 
@@ -899,7 +903,7 @@ function ProductsTab({ isMobile = false }) {
                   <button onClick={() => editing === p.id ? setEditing(null) : startEdit(p)} style={{ padding: '4px 10px', border: '1px solid #e8e8e8', background: editing === p.id ? '#f5f5f5' : '#fff', color: '#555', fontFamily: "'Space Grotesk', sans-serif", fontWeight: 700, fontSize: 9, letterSpacing: '0.08em', textTransform: 'uppercase', cursor: 'pointer', WebkitTapHighlightColor: 'transparent' }}>
                     {editing === p.id ? '✕' : 'Edit'}
                   </button>
-                  <button onClick={() => setEmailing(emailing === p.id ? null : p.id)} style={{ padding: '4px 10px', border: '1px solid #e8e8e8', background: emailing === p.id ? '#f5f5f5' : '#fff', color: '#555', fontFamily: "'Space Grotesk', sans-serif", fontWeight: 700, fontSize: 9, letterSpacing: '0.08em', textTransform: 'uppercase', cursor: 'pointer', WebkitTapHighlightColor: 'transparent' }}>
+                  <button onClick={() => { setAutoEmail(null); setEmailing(emailing === p.id ? null : p.id); }} style={{ padding: '4px 10px', border: '1px solid #e8e8e8', background: emailing === p.id ? '#f5f5f5' : '#fff', color: '#555', fontFamily: "'Space Grotesk', sans-serif", fontWeight: 700, fontSize: 9, letterSpacing: '0.08em', textTransform: 'uppercase', cursor: 'pointer', WebkitTapHighlightColor: 'transparent' }}>
                     Email
                   </button>
                   <button onClick={() => handleToggleNewArrival(p.id, p.is_new_arrival)} disabled={toggling[p.id]} style={{ padding: '4px 8px', border: '1px solid', borderRadius: 12, background: p.is_new_arrival ? '#000' : '#fff', color: p.is_new_arrival ? '#fff' : '#bbb', borderColor: p.is_new_arrival ? '#000' : '#e8e8e8', fontFamily: "'Space Grotesk', sans-serif", fontWeight: 700, fontSize: 8, letterSpacing: '0.08em', textTransform: 'uppercase', cursor: 'pointer', opacity: toggling[p.id] ? 0.5 : 1, WebkitTapHighlightColor: 'transparent' }}>
@@ -926,7 +930,7 @@ function ProductsTab({ isMobile = false }) {
                 </div>
               </div>
 
-              {emailing === p.id && <DropEmailBox product={p} onClose={() => setEmailing(null)} />}
+              {emailing === p.id && <DropEmailBox product={p} auto={autoEmail === p.id} onClose={() => { setEmailing(null); setAutoEmail(null); }} />}
 
               {/* Edit form — smooth slide */}
               <div style={{ overflow: 'hidden', maxHeight: editing === p.id ? '500px' : '0', transition: 'max-height 0.28s ease' }}>
@@ -959,17 +963,15 @@ function ProductsTab({ isMobile = false }) {
 }
 
 // ── New-drop email ────────────────────────────────────────────────────────────
-function DropEmailBox({ product, onClose }) {
+function DropEmailBox({ product, auto, onClose }) {
   const [info, setInfo]     = useState(null);
   const [busy, setBusy]     = useState('');
   const [note, setNote]     = useState(null); // { ok, text }
   const [sent, setSent]     = useState(false);
   const [sendId]            = useState(() => crypto.randomUUID());
 
-  useEffect(() => {
-    fetchDropEmailInfo(product.id).then(setInfo)
-      .catch(() => setNote({ ok: false, text: "Couldn't load your subscribers. Close this and try again." }));
-  }, [product.id]);
+  const started             = useRef(false);
+
 
   const last = info?.past[0];
 
@@ -977,10 +979,11 @@ function DropEmailBox({ product, onClose }) {
     setBusy(test ? 'test' : 'all');
     setNote(null);
     try {
-      const r = await sendDropEmail(product.id, test ? { test: true } : { sendId, again: !!last });
+      const r = await sendDropEmail(product.id, test ? { test: true } : { sendId, again: !auto && !!last });
       if (r.status === 'error') setNote({ ok: false, text: r.reason });
-      else if (r.status === 'already') { setSent(true); setNote({ ok: false, text: 'This has already been sent. Nothing was sent again.' }); }
+      else if (r.status === 'already') { setSent(true); setNote({ ok: false, text: auto ? 'Subscribers already got an email about this one, so nothing was sent again.' : 'This has already been sent. Nothing was sent again.' }); }
       else if (test) setNote(r.sent ? { ok: true, text: `Test sent to your own email, from ${r.from}` } : { ok: false, text: `Test not sent: ${r.reason}` });
+      else if (!r.total) { setSent(true); setNote({ ok: false, text: 'Nobody is on your list, so no emails went out.' }); }
       else {
         setSent(true);
         setNote({ ok: !r.failed, text: `Sent to ${r.sent} of ${r.total}.${r.failed ? ` ${r.failed} failed: ${r.reason}` : ''}` });
@@ -992,13 +995,20 @@ function DropEmailBox({ product, onClose }) {
     setBusy('');
   };
 
+  useEffect(() => {
+    if (auto && !started.current) { started.current = true; send(false); }
+    fetchDropEmailInfo(product.id).then(setInfo)
+      .catch(() => setNote({ ok: false, text: "Couldn't load your subscribers. Close this and try again." }));
+  }, [product.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <div style={{ borderTop: '1px solid #f5f5f5', padding: 16, backgroundColor: '#fafafa', fontSize: 12, color: '#555' }}>
       <div style={{ fontFamily: "'Space Grotesk', sans-serif", fontWeight: 700, fontSize: 11, letterSpacing: '0.08em', color: '#000', marginBottom: 8 }}>
         Email “{product.name}” as a new drop
       </div>
-      {info && !sent && <p style={{ margin: '0 0 10px' }}>{info.people === 0 ? 'Nobody is on your list yet.' : `This goes to ${info.people} ${info.people === 1 ? 'person' : 'people'}. It can't be undone.`}</p>}
-      {last && !sent && (
+      {auto && busy === 'all' && <p style={{ margin: '0 0 10px' }}>Emailing your subscribers...</p>}
+      {info && !sent && !(auto && busy) && <p style={{ margin: '0 0 10px' }}>{info.people === 0 ? 'Nobody is on your list yet.' : `This goes to ${info.people} ${info.people === 1 ? 'person' : 'people'}. It can't be undone.`}</p>}
+      {last && !sent && !(auto && busy) && (
         <p style={{ margin: '0 0 10px', color: '#be1826' }}>
           You already emailed this product on {new Date(last.created_at).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' })}. Sending again emails everyone again.
         </p>

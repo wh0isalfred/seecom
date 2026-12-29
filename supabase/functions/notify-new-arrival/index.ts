@@ -1,5 +1,5 @@
-// Sends the "new drop" email. Only runs when an admin presses the button in the
-// admin panel (src/pages/AdminPage.jsx, Products tab).
+// Sends the "new drop" email. The admin panel (src/pages/AdminPage.jsx, Products
+// tab) calls it when a product becomes a new arrival, or from the Email button.
 //
 // Body: { productId, test: true }            – sends one copy to the admin asking
 //       { productId, sendId, again?: true }  – sends to every active subscriber
@@ -53,89 +53,68 @@ async function getAdmin(req) {
 
 const fmtNaira = (n) => `₦${Math.round(Number(n)).toLocaleString('en-NG')}`;
 
+// "see.Com" is always inside our own link: mail apps turn the bare name into a
+// link to see.com, which isn't us.
 function buildEmailHtml(product, unsubscribeUrl) {
   const name  = escapeHtml(product.name);
+  const about = escapeHtml(String(product.description || '').trim().slice(0, 300)).replace(/\n/g, '<br>');
   const image = String(product.image_1 || '').startsWith(IMAGE_PREFIX) ? escapeHtml(product.image_1) : '';
-  const price = product.discount_price
-    ? `<span style="text-decoration:line-through;color:#999;margin-right:8px;">${fmtNaira(product.price)}</span><span style="color:#be1826;font-weight:700;">${fmtNaira(product.discount_price)}</span>`
-    : `<span style="font-weight:700;">${fmtNaira(product.price)}</span>`;
+  const now   = product.discount_price || product.price;
+  const price = `<span style="color:${product.discount_price ? '#be1826' : '#000000'};font-weight:700;">${fmtNaira(now)}</span>`
+    + (product.discount_price ? `<span style="color:#999999;text-decoration:line-through;padding-left:10px;">${fmtNaira(product.price)}</span>` : '');
+  const font  = "font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;";
+  const small = `${font}font-size:11px;letter-spacing:2px;text-transform:uppercase;text-decoration:none;color:#ffffff;`;
 
-  return `
-  <html>
-    <head><meta charset="utf-8" /></head>
-    <body style="margin:0;padding:0;background-color:#f5f5f5;font-family:Helvetica,Arial,sans-serif;">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f5f5f5;padding:32px 0;">
-        <tr>
-          <td align="center">
-            <table role="presentation" width="480" cellpadding="0" cellspacing="0" style="background-color:#ffffff;max-width:480px;width:100%;">
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>${name}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#ffffff;">
+  <div style="display:none;max-height:0;overflow:hidden;">${name} just landed. ${fmtNaira(now)}.</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#ffffff;">
+    <tr><td align="center">
+      <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;">
 
-              <!-- Header -->
-              <tr>
-                <td style="background-color:#000000;padding:20px 0;text-align:center;">
-                  <span style="color:#ffffff;font-size:16px;font-weight:700;letter-spacing:4px;">SEE.COM</span>
-                </td>
-              </tr>
+        <tr><td align="center" bgcolor="#000000" style="background-color:#000000;padding:26px 24px;">
+          <a href="${SITE}" style="${font}color:#ffffff;font-size:20px;font-weight:700;text-decoration:none;"><img src="${SITE}/email-logo.png" alt="see.Com" width="150" height="31" style="display:block;border:0;color:#ffffff;"></a>
+        </td></tr>
 
-              <!-- Badge -->
-              <tr>
-                <td style="padding:24px 24px 0;text-align:center;">
-                  <span style="background-color:#be1826;color:#ffffff;font-size:10px;font-weight:700;letter-spacing:2px;padding:6px 12px;display:inline-block;">NEW DROP</span>
-                </td>
-              </tr>
+        <tr><td align="center" bgcolor="#be1826" style="${font}background-color:#be1826;color:#ffffff;font-size:11px;font-weight:700;letter-spacing:4px;padding:10px 24px;">NEW DROP</td></tr>
+        ${image ? `
+        <tr><td>
+          <a href="${SITE}"><img src="${image}" alt="${name}" width="600" style="display:block;width:100%;height:auto;border:0;"></a>
+        </td></tr>` : ''}
 
-              <!-- Product image -->
-              ${image ? `
-              <tr>
-                <td style="padding:20px 24px 0;">
-                  <img src="${image}" alt="${name}" width="432" style="width:100%;height:auto;display:block;border:1px solid #f0f0f0;" />
-                </td>
-              </tr>` : ''}
+        <tr><td align="center" style="${font}padding:${image ? 20 : 48}px 28px 0;color:#000000;font-size:34px;line-height:1.1;font-weight:800;letter-spacing:-1px;">${name}</td></tr>
+        <tr><td align="center" style="${font}padding:12px 28px 0;font-size:18px;">${price}</td></tr>
+        ${about ? `<tr><td align="center" style="${font}padding:14px 28px 0;color:#666666;font-size:14px;line-height:1.6;">${about}</td></tr>` : ''}
 
-              <!-- Product info -->
-              <tr>
-                <td style="padding:20px 24px 8px;text-align:center;">
-                  <div style="font-size:20px;font-weight:600;color:#000000;letter-spacing:0.5px;margin-bottom:8px;">
-                    ${name}
-                  </div>
-                  <div style="font-size:14px;">${price}</div>
-                </td>
-              </tr>
+        <tr><td style="padding:28px 28px 44px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+            <td align="center" bgcolor="#000000" style="background-color:#000000;">
+              <a href="${SITE}" style="${font}display:block;padding:20px;color:#ffffff;font-size:13px;font-weight:700;letter-spacing:3px;text-decoration:none;">SHOP THE DROP</a>
+            </td>
+          </tr></table>
+        </td></tr>
 
-              <!-- CTA -->
-              <tr>
-                <td style="padding:16px 24px 32px;text-align:center;">
-                  <a href="${SITE}" style="display:inline-block;background-color:#000000;color:#ffffff;text-decoration:none;font-size:11px;font-weight:700;letter-spacing:2px;padding:14px 32px;">
-                    SHOP NOW
-                  </a>
-                </td>
-              </tr>
+        <tr><td align="center" bgcolor="#000000" style="background-color:#000000;padding:32px 24px;">
+          <a href="https://www.instagram.com/jeh._see/" style="${small}padding:0 12px;">Instagram</a>
+          <a href="https://www.tiktok.com/@jehsee.com" style="${small}padding:0 12px;">TikTok</a>
+          <div style="${font}padding-top:22px;color:#999999;font-size:11px;line-height:1.8;">
+            You're getting this because you joined the <a href="${SITE}" style="color:#999999;text-decoration:none;">see.Com</a> list.<br>
+            <a href="${unsubscribeUrl}" style="color:#999999;text-decoration:underline;">Unsubscribe</a>
+          </div>
+        </td></tr>
 
-              <!-- Footer -->
-              <tr>
-                <td style="border-top:1px solid #f0f0f0;padding:24px 24px;text-align:center;">
-                  <div style="margin-bottom:14px;">
-                    <a href="https://www.instagram.com/jeh._see/" style="color:#666666;text-decoration:none;font-size:11px;letter-spacing:1px;text-transform:uppercase;margin:0 8px;">Instagram</a>
-                    <span style="color:#cccccc;">·</span>
-                    <a href="https://www.tiktok.com/@jehsee.com" style="color:#666666;text-decoration:none;font-size:11px;letter-spacing:1px;text-transform:uppercase;margin:0 8px;">TikTok</a>
-                  </div>
-                  <div style="font-size:11px;font-weight:700;letter-spacing:1px;color:#000000;text-transform:uppercase;margin-bottom:14px;">
-                    SEE.COM · Global
-                  </div>
-                  <div style="font-size:10px;color:#999999;letter-spacing:0.3px;margin-bottom:10px;">
-                    No longer want to receive these emails? <a href="${unsubscribeUrl}" style="color:#666666;text-decoration:underline;">Unsubscribe</a>
-                  </div>
-                  <div style="font-size:10px;color:#bbbbbb;letter-spacing:0.3px;">
-                    © ${new Date().getFullYear()} SEE.COM
-                  </div>
-                </td>
-              </tr>
-
-            </table>
-          </td>
-        </tr>
       </table>
-    </body>
-  </html>`;
+    </td></tr>
+  </table>
+</body>
+</html>`;
 }
 
 function makeEmail(product, to, token) {
@@ -191,7 +170,7 @@ async function handle(req) {
   const { productId, sendId, test, again } = await req.json().catch(() => ({}));
   if (!UUID.test(productId ?? '') || (!test && !UUID.test(sendId ?? ''))) return [400, { error: 'Bad request' }];
 
-  const [product] = await rows(`products?id=eq.${productId}&select=id,name,price,discount_price,image_1`);
+  const [product] = await rows(`products?id=eq.${productId}&select=id,name,description,price,discount_price,image_1`);
   if (!product) return [404, { error: 'Product not found' }];
 
   if (test) {
