@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.swagsee.com"><img src="docs/intro.png" alt="The 3D intro page on swagsee.com" width="100%"></a>
+  <a href="https://www.swagsee.com"><img src="docs/shop.png" alt="The Shop All page on swagsee.com" width="100%"></a>
 </p>
 
 see.Com makes T-shirts and chains in limited pieces. This is the code behind the online store.
